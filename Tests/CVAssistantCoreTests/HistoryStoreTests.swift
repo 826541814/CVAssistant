@@ -1,0 +1,47 @@
+import Foundation
+import Testing
+@testable import CVAssistantCore
+
+@Test func normalizerDetectsURLAndHashesNormalizedText() {
+    let text = " https://example.com/path \n"
+    #expect(ClipboardNormalizer.contentType(for: text) == .url)
+    #expect(ClipboardNormalizer.hash(for: text) == ClipboardNormalizer.hash(for: "https://example.com/path"))
+}
+
+@Test func settingsClampHistoryLimit() {
+    #expect(AppSettings.clampedHistoryLimit(1) == 20)
+    #expect(AppSettings.clampedHistoryLimit(500) == 500)
+    #expect(AppSettings.clampedHistoryLimit(999_999) == 5_000)
+}
+
+@Test func storeDeduplicatesConsecutiveItemsAndSearches() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = try HistoryStore(path: directory.appendingPathComponent("history.sqlite"))
+
+    let first = try store.addText("你好，CVAssistant", sourceAppName: "Tests", sourceAppBundleID: "tests", maxItems: 20)
+    let duplicate = try store.addText("你好，CVAssistant", sourceAppName: "Tests", sourceAppBundleID: "tests", maxItems: 20)
+    let second = try store.addText("https://example.com", sourceAppName: "Safari", sourceAppBundleID: "safari", maxItems: 20)
+
+    #expect(first != nil)
+    #expect(duplicate == nil)
+    #expect(second?.contentType == .url)
+    #expect(try store.count() == 2)
+    #expect(try store.query(searchText: "你好").count == 1)
+    #expect(try store.query(searchText: "Safari").count == 1)
+}
+
+@Test func storeTrimsOldItems() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = try HistoryStore(path: directory.appendingPathComponent("history.sqlite"))
+
+    for index in 0..<30 {
+        _ = try store.addText("item-\(index)", sourceAppName: nil, sourceAppBundleID: nil, maxItems: 20)
+    }
+
+    #expect(try store.count() == 20)
+    #expect(try store.query(searchText: "item-0").isEmpty)
+}

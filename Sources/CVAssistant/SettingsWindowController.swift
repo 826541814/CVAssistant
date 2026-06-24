@@ -1,0 +1,234 @@
+import AppKit
+import Carbon
+import CVAssistantCore
+
+final class SettingsWindowController: NSWindowController {
+    private let settings: AppSettings
+    private let store: HistoryStore
+    private let maxItemsField = NSTextField()
+    private let shortcutRecorder = ShortcutRecorderButton()
+    private let excludedLabel = NSTextField(labelWithString: "")
+    private let statusLabel = NSTextField(labelWithString: "")
+
+    init(settings: AppSettings, store: HistoryStore) {
+        self.settings = settings
+        self.store = store
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "CVAssistant 设置"
+        window.center()
+        super.init(window: window)
+        buildUI()
+        refresh()
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func showWindow(_ sender: Any?) {
+        refresh()
+        super.showWindow(sender)
+    }
+
+    private func buildUI() {
+        guard let contentView = window?.contentView else { return }
+
+        let root = NSStackView()
+        root.orientation = .vertical
+        root.spacing = 14
+        root.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 18, right: 18)
+        root.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(root)
+
+        let title = NSTextField(labelWithString: "通用")
+        title.font = .systemFont(ofSize: 18, weight: .semibold)
+        root.addArrangedSubview(title)
+
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 10
+        row.alignment = .centerY
+        row.addArrangedSubview(NSTextField(labelWithString: "最大历史条数"))
+
+        maxItemsField.alignment = .right
+        maxItemsField.placeholderString = "500"
+        maxItemsField.target = self
+        maxItemsField.action = #selector(saveMaxItems)
+        maxItemsField.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        row.addArrangedSubview(maxItemsField)
+
+        let saveButton = NSButton(title: "保存", target: self, action: #selector(saveMaxItems))
+        row.addArrangedSubview(saveButton)
+        root.addArrangedSubview(row)
+
+        let shortcut = NSTextField(labelWithString: "呼出快捷键：Option + Command + V")
+        shortcut.textColor = .secondaryLabelColor
+        root.addArrangedSubview(shortcut)
+
+        let shortcutRow = NSStackView()
+        shortcutRow.orientation = .horizontal
+        shortcutRow.spacing = 10
+        shortcutRow.alignment = .centerY
+        shortcutRow.addArrangedSubview(NSTextField(labelWithString: "自定义快捷键"))
+        shortcutRecorder.target = self
+        shortcutRecorder.action = #selector(startShortcutRecording)
+        shortcutRecorder.onShortcut = { [weak self] keyCode, modifiers in
+            self?.saveShortcut(keyCode: keyCode, modifiers: modifiers)
+        }
+        shortcutRow.addArrangedSubview(shortcutRecorder)
+        root.addArrangedSubview(shortcutRow)
+
+        let privacyRow = NSStackView()
+        privacyRow.orientation = .horizontal
+        privacyRow.spacing = 10
+        privacyRow.alignment = .centerY
+        let excludeButton = NSButton(title: "排除当前前台 App", target: self, action: #selector(excludeFrontmostApp))
+        privacyRow.addArrangedSubview(excludeButton)
+        privacyRow.addArrangedSubview(excludedLabel)
+        root.addArrangedSubview(privacyRow)
+
+        let sync = NSTextField(labelWithString: "iCloud 同步：未开启。本机可用版本先保留本地历史。")
+        sync.textColor = .secondaryLabelColor
+        root.addArrangedSubview(sync)
+
+        let privacy = NSTextField(labelWithString: "隐私：日志不会记录剪贴板正文；可从菜单栏暂停记录或清空历史。")
+        privacy.textColor = .secondaryLabelColor
+        privacy.maximumNumberOfLines = 0
+        root.addArrangedSubview(privacy)
+
+        root.addArrangedSubview(statusLabel)
+
+        NSLayoutConstraint.activate([
+            root.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            root.topAnchor.constraint(equalTo: contentView.topAnchor),
+            root.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor)
+        ])
+    }
+
+    private func refresh() {
+        maxItemsField.stringValue = "\(settings.maxHistoryItems)"
+        shortcutRecorder.title = shortcutDescription(keyCode: settings.hotKeyCode, modifiers: settings.hotKeyModifiers)
+        excludedLabel.stringValue = "已排除 \(settings.excludedBundleIDs.count) 个 App"
+        let count = (try? store.count()) ?? 0
+        statusLabel.stringValue = "当前本地历史：\(count) 条"
+    }
+
+    @objc private func saveMaxItems() {
+        let value = Int(maxItemsField.stringValue) ?? settings.maxHistoryItems
+        settings.maxHistoryItems = value
+        maxItemsField.stringValue = "\(settings.maxHistoryItems)"
+        statusLabel.stringValue = "已保存，最多保留 \(settings.maxHistoryItems) 条历史"
+    }
+
+    @objc private func startShortcutRecording() {
+        shortcutRecorder.startRecording()
+        window?.makeFirstResponder(shortcutRecorder)
+    }
+
+    private func saveShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
+        let carbonModifiers = carbonModifierFlags(from: modifiers)
+        guard carbonModifiers != 0 else {
+            statusLabel.stringValue = "快捷键至少需要一个修饰键"
+            refresh()
+            return
+        }
+        settings.hotKeyCode = Int(keyCode)
+        settings.hotKeyModifiers = Int(carbonModifiers)
+        NotificationCenter.default.post(name: .cvAssistantHotKeyChanged, object: nil)
+        refresh()
+        statusLabel.stringValue = "快捷键已更新"
+    }
+
+    @objc private func excludeFrontmostApp() {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let bundleID = app.bundleIdentifier
+        else {
+            statusLabel.stringValue = "未找到当前前台 App"
+            return
+        }
+        settings.addExcludedBundleID(bundleID)
+        refresh()
+        statusLabel.stringValue = "已排除：\(app.localizedName ?? bundleID)"
+    }
+
+    private func shortcutDescription(keyCode: Int, modifiers: Int) -> String {
+        var parts: [String] = []
+        if modifiers & Int(cmdKey) != 0 { parts.append("Command") }
+        if modifiers & Int(optionKey) != 0 { parts.append("Option") }
+        if modifiers & Int(controlKey) != 0 { parts.append("Control") }
+        if modifiers & Int(shiftKey) != 0 { parts.append("Shift") }
+        parts.append(keyName(for: keyCode))
+        return parts.joined(separator: " + ")
+    }
+
+    private func carbonModifierFlags(from flags: NSEvent.ModifierFlags) -> UInt32 {
+        var result: UInt32 = 0
+        if flags.contains(.command) { result |= UInt32(cmdKey) }
+        if flags.contains(.option) { result |= UInt32(optionKey) }
+        if flags.contains(.control) { result |= UInt32(controlKey) }
+        if flags.contains(.shift) { result |= UInt32(shiftKey) }
+        return result
+    }
+
+    private func keyName(for keyCode: Int) -> String {
+        Self.keyNames[keyCode] ?? "Key \(keyCode)"
+    }
+
+    private static let keyNames: [Int: String] = [
+        Int(kVK_ANSI_A): "A",
+        Int(kVK_ANSI_B): "B",
+        Int(kVK_ANSI_C): "C",
+        Int(kVK_ANSI_D): "D",
+        Int(kVK_ANSI_E): "E",
+        Int(kVK_ANSI_F): "F",
+        Int(kVK_ANSI_G): "G",
+        Int(kVK_ANSI_H): "H",
+        Int(kVK_ANSI_I): "I",
+        Int(kVK_ANSI_J): "J",
+        Int(kVK_ANSI_K): "K",
+        Int(kVK_ANSI_L): "L",
+        Int(kVK_ANSI_M): "M",
+        Int(kVK_ANSI_N): "N",
+        Int(kVK_ANSI_O): "O",
+        Int(kVK_ANSI_P): "P",
+        Int(kVK_ANSI_Q): "Q",
+        Int(kVK_ANSI_R): "R",
+        Int(kVK_ANSI_S): "S",
+        Int(kVK_ANSI_T): "T",
+        Int(kVK_ANSI_U): "U",
+        Int(kVK_ANSI_V): "V",
+        Int(kVK_ANSI_W): "W",
+        Int(kVK_ANSI_X): "X",
+        Int(kVK_ANSI_Y): "Y",
+        Int(kVK_ANSI_Z): "Z"
+    ]
+}
+
+private final class ShortcutRecorderButton: NSButton {
+    var onShortcut: ((UInt16, NSEvent.ModifierFlags) -> Void)?
+    private var recording = false
+
+    func startRecording() {
+        recording = true
+        title = "请按新的快捷键..."
+    }
+
+    override var acceptsFirstResponder: Bool {
+        true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard recording else {
+            super.keyDown(with: event)
+            return
+        }
+        recording = false
+        onShortcut?(event.keyCode, event.modifierFlags)
+    }
+}

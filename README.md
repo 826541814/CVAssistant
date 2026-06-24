@@ -1,0 +1,41 @@
+# CVAssistant
+
+面向中国 Mac 用户的轻量级剪贴板历史工具。当前阶段目标是本机可运行可用，不处理签名、公证、上架和自动更新。
+
+## 当前可用能力
+
+- 菜单栏常驻。
+- 后台记录纯文本和 URL 剪贴板内容。
+- 连续重复内容去重。
+- 本地 SQLite 持久化，重启后保留历史。
+- `Option + Command + V` 呼出历史窗口。
+- 历史窗口支持搜索、方向键选择、Enter 复制回剪贴板、Delete 删除、Escape 关闭。
+- 支持单条删除、清空全部历史。
+- 设置页支持最大历史条数、自定义呼出快捷键、排除当前前台 App。
+- 菜单栏支持暂停/恢复记录。
+- iCloud 同步先保留为关闭状态，后续里程碑再实现。
+
+## 运行
+
+```bash
+swift run CVAssistant
+```
+
+首次运行后应用会出现在 macOS 菜单栏。按 `Option + Command + V` 可呼出历史窗口。
+
+## 验证
+
+```bash
+swift test
+python ~/.codex/skills/cvassistant-dev/scripts/quality_gate.py --root /Users/kerck/Workplace/CVAssistant
+git diff --check
+```
+
+## 手动验收重点
+
+- 从 Safari、Chrome、微信、钉钉、飞书、VS Code、Terminal、WPS/Office 复制中文、英文、数字、URL 和混排文本。
+- 确认历史顶部出现新内容，连续复制同一内容不重复保存。
+- 搜索中文词、英文词、数字、URL 域名。
+- 选中历史项后按 Enter，再粘贴到 TextEdit 或备忘录确认内容一致。
+- 暂停记录后复制内容不新增；恢复后正常新增。
+- 设置最大历史条数为较小值后确认旧记录被裁剪。
