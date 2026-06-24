@@ -45,3 +45,18 @@ import Testing
     #expect(try store.count() == 20)
     #expect(try store.query(searchText: "item-0").isEmpty)
 }
+
+@Test func storeCanQueryFavoritesOnly() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = try HistoryStore(path: directory.appendingPathComponent("history.sqlite"))
+
+    let normal = try #require(try store.addText("普通内容", sourceAppName: nil, sourceAppBundleID: nil, maxItems: 20))
+    let favorite = try #require(try store.addText("收藏内容", sourceAppName: nil, sourceAppBundleID: nil, maxItems: 20))
+    try store.setFavorite(id: favorite.id, isFavorite: true)
+
+    let favorites = try store.query(favoritesOnly: true)
+    #expect(favorites.map(\.id) == [favorite.id])
+    #expect(!favorites.map(\.id).contains(normal.id))
+}

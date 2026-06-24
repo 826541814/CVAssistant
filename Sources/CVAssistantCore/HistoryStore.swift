@@ -106,16 +106,22 @@ public final class HistoryStore: @unchecked Sendable {
         }
     }
 
-    public func query(searchText: String? = nil, limit: Int = 500) throws -> [ClipboardItem] {
+    public func query(
+        searchText: String? = nil,
+        favoritesOnly: Bool = false,
+        limit: Int = 500
+    ) throws -> [ClipboardItem] {
         try queue.sync {
             let trimmed = searchText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if trimmed.isEmpty {
+                let favoriteFilter = favoritesOnly ? "WHERE is_favorite = 1" : ""
                 return try fetch(
                     """
                     SELECT id, content_type, preview_text, full_text, source_app_name,
                            source_app_bundle_id, content_hash, created_at, use_count,
                            is_favorite, is_pinned
                     FROM clipboard_items
+                    \(favoriteFilter)
                     ORDER BY is_pinned DESC, created_at DESC
                     LIMIT ?
                     """,
@@ -124,15 +130,19 @@ public final class HistoryStore: @unchecked Sendable {
             }
 
             let pattern = "%\(trimmed)%"
+            let favoriteFilter = favoritesOnly ? "AND is_favorite = 1" : ""
             return try fetch(
                 """
                 SELECT id, content_type, preview_text, full_text, source_app_name,
                        source_app_bundle_id, content_hash, created_at, use_count,
                        is_favorite, is_pinned
                 FROM clipboard_items
-                WHERE preview_text LIKE ? ESCAPE '\\'
-                   OR full_text LIKE ? ESCAPE '\\'
-                   OR source_app_name LIKE ? ESCAPE '\\'
+                WHERE (
+                    preview_text LIKE ? ESCAPE '\\'
+                    OR full_text LIKE ? ESCAPE '\\'
+                    OR source_app_name LIKE ? ESCAPE '\\'
+                )
+                \(favoriteFilter)
                 ORDER BY is_pinned DESC, created_at DESC
                 LIMIT ?
                 """,

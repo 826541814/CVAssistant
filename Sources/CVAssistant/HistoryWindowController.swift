@@ -5,8 +5,14 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     private let store: HistoryStore
     private let settings: AppSettings
     private var items: [ClipboardItem] = []
+    private enum FilterMode: Int {
+        case all = 0
+        case favorites = 1
+    }
+    private var filterMode: FilterMode = .all
 
     private let searchField = NSSearchField()
+    private let filterControl = NSSegmentedControl(labels: ["全部", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
     private let tableView = KeyHandlingTableView()
     private let statusLabel = NSTextField(labelWithString: "")
 
@@ -50,6 +56,11 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         searchField.placeholderString = "搜索文本、链接或来源 App"
         searchField.delegate = self
         root.addArrangedSubview(searchField)
+
+        filterControl.target = self
+        filterControl.action = #selector(filterChanged)
+        filterControl.selectedSegment = FilterMode.all.rawValue
+        root.addArrangedSubview(filterControl)
 
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
@@ -104,7 +115,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        62
+        52
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -112,22 +123,34 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         let identifier = NSUserInterfaceItemIdentifier("HistoryCell")
         let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView ?? HistoryCellView(identifier: identifier)
         guard let historyCell = cell as? HistoryCellView else { return cell }
-        historyCell.configure(with: item)
+        historyCell.configure(with: item) { [weak self] in
+            self?.toggleFavoriteState(itemID: item.id, currentValue: item.isFavorite)
+        }
         return historyCell
     }
 
     private func reload() {
         do {
-            items = try store.query(searchText: searchField.stringValue, limit: settings.maxHistoryItems)
+            items = try store.query(
+                searchText: searchField.stringValue,
+                favoritesOnly: filterMode == .favorites,
+                limit: settings.maxHistoryItems
+            )
             tableView.reloadData()
             if !items.isEmpty, tableView.selectedRow < 0 {
                 tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             }
             let pauseText = settings.isRecordingPaused ? "，记录已暂停" : ""
-            statusLabel.stringValue = "\(items.count) 条记录\(pauseText)，iCloud 同步未开启"
+            let filterText = filterMode == .favorites ? "收藏" : "全部"
+            statusLabel.stringValue = "\(filterText)：\(items.count) 条记录\(pauseText)，iCloud 同步未开启"
         } catch {
             statusLabel.stringValue = "读取历史失败"
         }
+    }
+
+    @objc private func filterChanged() {
+        filterMode = FilterMode(rawValue: filterControl.selectedSegment) ?? .all
+        reload()
     }
 
     @objc private func copySelectedItem() {
@@ -151,8 +174,12 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     @objc private func toggleFavorite() {
         guard let item = selectedItem else { return }
+        toggleFavoriteState(itemID: item.id, currentValue: item.isFavorite)
+    }
+
+    private func toggleFavoriteState(itemID: String, currentValue: Bool) {
         do {
-            try store.setFavorite(id: item.id, isFavorite: !item.isFavorite)
+            try store.setFavorite(id: itemID, isFavorite: !currentValue)
             reload()
         } catch {
             statusLabel.stringValue = "收藏状态更新失败"
@@ -187,6 +214,9 @@ private final class HistoryCellView: NSTableCellView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "")
+    private let favoriteButton = NSButton()
+    private var trackingAreaRef: NSTrackingArea?
+    private var onFavorite: (() -> Void)?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -201,7 +231,7 @@ private final class HistoryCellView: NSTableCellView {
     private func buildUI() {
         let row = NSStackView()
         row.orientation = .horizontal
-        row.spacing = 12
+        row.spacing = 10
         row.alignment = .centerY
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -211,47 +241,91 @@ private final class HistoryCellView: NSTableCellView {
         textStack.spacing = 4
         textStack.alignment = .leading
 
-        titleLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
         titleLabel.alignment = .left
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 2
+        titleLabel.maximumNumberOfLines = 1
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        metaLabel.font = .systemFont(ofSize: 12)
+        metaLabel.font = .systemFont(ofSize: 11)
         metaLabel.textColor = .secondaryLabelColor
         metaLabel.alignment = .left
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         timeLabel.textColor = .secondaryLabelColor
         timeLabel.alignment = .right
         timeLabel.lineBreakMode = .byTruncatingTail
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        favoriteButton.bezelStyle = .inline
+        favoriteButton.isBordered = false
+        favoriteButton.imagePosition = .imageOnly
+        favoriteButton.target = self
+        favoriteButton.action = #selector(favoriteClicked)
+        favoriteButton.alphaValue = 0
+        favoriteButton.setContentHuggingPriority(.required, for: .horizontal)
+        favoriteButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(metaLabel)
         row.addArrangedSubview(textStack)
         row.addArrangedSubview(timeLabel)
+        row.addArrangedSubview(favoriteButton)
 
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -6),
             textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
         ])
     }
 
-    func configure(with item: ClipboardItem) {
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingAreaRef {
+            removeTrackingArea(trackingAreaRef)
+        }
+        let trackingArea = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(trackingArea)
+        trackingAreaRef = trackingArea
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        favoriteButton.alphaValue = 1
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        favoriteButton.alphaValue = favoriteButton.state == .on ? 1 : 0
+    }
+
+    func configure(with item: ClipboardItem, onFavorite: @escaping () -> Void) {
+        self.onFavorite = onFavorite
         titleLabel.stringValue = item.previewText.isEmpty ? "空内容" : item.previewText
         let typeText = item.contentType == .url ? "链接" : "文本"
         let source = item.sourceAppName ?? "未知来源"
         let favorite = item.isFavorite ? " · 已收藏" : ""
         metaLabel.stringValue = "\(typeText) · \(source)\(favorite)"
         timeLabel.stringValue = Self.relativeDate(item.createdAt)
+        favoriteButton.state = item.isFavorite ? .on : .off
+        favoriteButton.image = NSImage(
+            systemSymbolName: item.isFavorite ? "star.fill" : "star",
+            accessibilityDescription: item.isFavorite ? "取消收藏" : "收藏"
+        )
+        favoriteButton.alphaValue = item.isFavorite ? 1 : 0
         setAccessibilityLabel("\(typeText)，\(item.previewText)，来源 \(source)，\(Self.relativeDate(item.createdAt))")
+    }
+
+    @objc private func favoriteClicked() {
+        onFavorite?()
     }
 
     private static func relativeDate(_ date: Date) -> String {
