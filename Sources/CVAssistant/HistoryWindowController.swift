@@ -15,6 +15,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     private let filterControl = NSSegmentedControl(labels: ["全部", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
     private let tableView = KeyHandlingTableView()
     private let statusLabel = NSTextField(labelWithString: "")
+    private var keyEventMonitor: Any?
 
     init(store: HistoryStore, settings: AppSettings) {
         self.store = store
@@ -22,14 +23,18 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "剪贴板历史"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
         window.center()
         super.init(window: window)
         buildUI()
+        installKeyEventMonitor()
         refreshAndFocus()
     }
 
@@ -48,19 +53,32 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
         let root = NSStackView()
         root.orientation = .vertical
-        root.spacing = 10
-        root.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
+        root.spacing = 8
+        root.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 12, right: 14)
         root.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(root)
-
-        searchField.placeholderString = "搜索文本、链接或来源 App"
-        searchField.delegate = self
-        root.addArrangedSubview(searchField)
 
         filterControl.target = self
         filterControl.action = #selector(filterChanged)
         filterControl.selectedSegment = FilterMode.all.rawValue
-        root.addArrangedSubview(filterControl)
+
+        let titleBar = NSStackView()
+        titleBar.orientation = .horizontal
+        titleBar.spacing = 10
+        titleBar.alignment = .centerY
+        titleBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let trafficLightSpacer = NSView()
+        trafficLightSpacer.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        let titleLabel = NSTextField(labelWithString: "剪贴板历史")
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.textColor = .secondaryLabelColor
+
+        titleBar.addArrangedSubview(trafficLightSpacer)
+        titleBar.addArrangedSubview(filterControl)
+        titleBar.addArrangedSubview(NSView())
+        titleBar.addArrangedSubview(titleLabel)
+        root.addArrangedSubview(titleBar)
 
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
@@ -68,9 +86,10 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.headerView = nil
         tableView.delegate = self
         tableView.dataSource = self
-        tableView.doubleAction = #selector(copySelectedItem)
+        tableView.doubleAction = #selector(copySelectedItemAction)
         tableView.target = self
-        tableView.onReturn = { [weak self] in self?.copySelectedItem() }
+        tableView.onReturn = { [weak self] in self?.copySelectedItem(shouldClose: true) }
+        tableView.onCopy = { [weak self] in self?.copySelectedItem(shouldClose: false) }
         tableView.onDelete = { [weak self] in self?.deleteSelectedItem() }
         tableView.onEscape = { [weak self] in self?.window?.orderOut(nil) }
 
@@ -84,7 +103,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         footer.spacing = 8
         footer.alignment = .centerY
 
-        let copyButton = NSButton(title: "复制", target: self, action: #selector(copySelectedItem))
+        let copyButton = NSButton(title: "复制", target: self, action: #selector(copySelectedItemAction))
         let favoriteButton = NSButton(title: "收藏/取消", target: self, action: #selector(toggleFavorite))
         let deleteButton = NSButton(title: "删除", target: self, action: #selector(deleteSelectedItem))
         let clearButton = NSButton(title: "清空", target: self, action: #selector(clearAllItems))
@@ -97,17 +116,38 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         footer.addArrangedSubview(clearButton)
         root.addArrangedSubview(footer)
 
+        searchField.placeholderString = "搜索文本、链接或来源 App"
+        searchField.delegate = self
+        root.addArrangedSubview(searchField)
+
         NSLayoutConstraint.activate([
             root.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             root.topAnchor.constraint(equalTo: contentView.topAnchor),
             root.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            titleBar.heightAnchor.constraint(equalToConstant: 34),
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 320)
         ])
     }
 
     func controlTextDidChange(_ obj: Notification) {
         reload()
+    }
+
+    private func installKeyEventMonitor() {
+        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self,
+                  self.window?.isKeyWindow == true,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
+                  event.charactersIgnoringModifiers?.lowercased() == "c",
+                  self.selectedItem != nil
+            else {
+                return event
+            }
+
+            self.copySelectedItem(shouldClose: false)
+            return nil
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
@@ -153,13 +193,20 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         reload()
     }
 
-    @objc private func copySelectedItem() {
+    @objc private func copySelectedItemAction() {
+        copySelectedItem(shouldClose: true)
+    }
+
+    private func copySelectedItem(shouldClose: Bool) {
         guard let item = selectedItem else { return }
         NotificationCenter.default.post(name: .cvAssistantSuppressClipboardHash, object: item.contentHash)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(item.fullText, forType: .string)
         try? store.incrementUseCount(id: item.id)
-        window?.orderOut(nil)
+        statusLabel.stringValue = "已复制选中内容"
+        if shouldClose {
+            window?.orderOut(nil)
+        }
     }
 
     @objc private func deleteSelectedItem() {
@@ -355,10 +402,17 @@ private final class HistoryCellView: NSTableCellView {
 
 private final class KeyHandlingTableView: NSTableView {
     var onReturn: (() -> Void)?
+    var onCopy: (() -> Void)?
     var onDelete: (() -> Void)?
     var onEscape: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "c" {
+            onCopy?()
+            return
+        }
+
         switch event.keyCode {
         case 36:
             onReturn?()
