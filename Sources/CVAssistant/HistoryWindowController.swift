@@ -16,7 +16,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -186,6 +186,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 private final class HistoryCellView: NSTableCellView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
+    private let timeLabel = NSTextField(labelWithString: "")
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -198,27 +199,48 @@ private final class HistoryCellView: NSTableCellView {
     }
 
     private func buildUI() {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 12
+        row.alignment = .centerY
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        let textStack = NSStackView()
+        textStack.orientation = .vertical
+        textStack.spacing = 4
+        textStack.alignment = .leading
 
         titleLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        titleLabel.alignment = .left
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 2
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
         metaLabel.font = .systemFont(ofSize: 12)
         metaLabel.textColor = .secondaryLabelColor
+        metaLabel.alignment = .left
         metaLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        stack.addArrangedSubview(titleLabel)
-        stack.addArrangedSubview(metaLabel)
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        timeLabel.textColor = .secondaryLabelColor
+        timeLabel.alignment = .right
+        timeLabel.lineBreakMode = .byTruncatingTail
+        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(metaLabel)
+        row.addArrangedSubview(textStack)
+        row.addArrangedSubview(timeLabel)
 
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8)
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
+            textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
         ])
     }
 
@@ -227,15 +249,33 @@ private final class HistoryCellView: NSTableCellView {
         let typeText = item.contentType == .url ? "链接" : "文本"
         let source = item.sourceAppName ?? "未知来源"
         let favorite = item.isFavorite ? " · 已收藏" : ""
-        metaLabel.stringValue = "\(typeText) · \(source) · \(Self.relativeDate(item.createdAt))\(favorite)"
-        setAccessibilityLabel("\(typeText)，\(item.previewText)，来源 \(source)")
+        metaLabel.stringValue = "\(typeText) · \(source)\(favorite)"
+        timeLabel.stringValue = Self.relativeDate(item.createdAt)
+        setAccessibilityLabel("\(typeText)，\(item.previewText)，来源 \(source)，\(Self.relativeDate(item.createdAt))")
     }
 
     private static func relativeDate(_ date: Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.unitsStyle = .short
-        return formatter.localizedString(for: date, relativeTo: Date())
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
+        if seconds < 60 {
+            return "刚刚"
+        }
+        let minutes = seconds / 60
+        if minutes < 60 {
+            return "\(minutes) 分钟前"
+        }
+        let hours = minutes / 60
+        if hours < 24 {
+            return "\(hours) 小时前"
+        }
+        let days = hours / 24
+        if days < 30 {
+            return "\(days) 天前"
+        }
+        let months = days / 30
+        if months < 12 {
+            return "\(months) 个月前"
+        }
+        return "\(days / 365) 年前"
     }
 }
 
