@@ -62,23 +62,18 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         filterControl.action = #selector(filterChanged)
         filterControl.selectedSegment = FilterMode.all.rawValue
 
-        let titleBar = NSStackView()
-        titleBar.orientation = .horizontal
-        titleBar.spacing = 10
-        titleBar.alignment = .centerY
-        titleBar.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        let titleBar = NSView()
         titleBar.translatesAutoresizingMaskIntoConstraints = false
 
-        let trafficLightSpacer = NSView()
-        trafficLightSpacer.widthAnchor.constraint(equalToConstant: 76).isActive = true
-        let titleLabel = NSTextField(labelWithString: "剪贴板历史")
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = .secondaryLabelColor
+        filterControl.translatesAutoresizingMaskIntoConstraints = false
+        titleBar.addSubview(filterControl)
 
-        titleBar.addArrangedSubview(trafficLightSpacer)
-        titleBar.addArrangedSubview(filterControl)
-        titleBar.addArrangedSubview(NSView())
-        titleBar.addArrangedSubview(titleLabel)
+        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.textColor = .tertiaryLabelColor
+        statusLabel.alignment = .right
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleBar.addSubview(statusLabel)
         root.addArrangedSubview(titleBar)
 
         let scrollView = NSScrollView()
@@ -99,25 +94,6 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.addTableColumn(column)
         root.addArrangedSubview(scrollView)
 
-        let footer = NSStackView()
-        footer.orientation = .horizontal
-        footer.spacing = 8
-        footer.alignment = .centerY
-        footer.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 6, right: 14)
-
-        let copyButton = NSButton(title: "复制", target: self, action: #selector(copySelectedItemAction))
-        let favoriteButton = NSButton(title: "收藏/取消", target: self, action: #selector(toggleFavorite))
-        let deleteButton = NSButton(title: "删除", target: self, action: #selector(deleteSelectedItem))
-        let clearButton = NSButton(title: "清空", target: self, action: #selector(clearAllItems))
-
-        footer.addArrangedSubview(statusLabel)
-        footer.addArrangedSubview(NSView())
-        footer.addArrangedSubview(copyButton)
-        footer.addArrangedSubview(favoriteButton)
-        footer.addArrangedSubview(deleteButton)
-        footer.addArrangedSubview(clearButton)
-        root.addArrangedSubview(footer)
-
         searchField.placeholderString = "搜索文本、链接或来源 App"
         searchField.delegate = self
         let searchContainer = NSStackView()
@@ -132,6 +108,12 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             root.topAnchor.constraint(equalTo: contentView.topAnchor),
             root.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             titleBar.heightAnchor.constraint(equalToConstant: 44),
+            filterControl.centerXAnchor.constraint(equalTo: titleBar.centerXAnchor),
+            filterControl.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 3),
+            statusLabel.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -14),
+            statusLabel.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 3),
+            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: filterControl.trailingAnchor, constant: 12),
+            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 190),
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 320)
         ])
     }
@@ -225,11 +207,6 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         }
     }
 
-    @objc private func toggleFavorite() {
-        guard let item = selectedItem else { return }
-        toggleFavoriteState(itemID: item.id, currentValue: item.isFavorite)
-    }
-
     private func toggleFavoriteState(itemID: String, currentValue: Bool) {
         do {
             try store.setFavorite(id: itemID, isFavorite: !currentValue)
@@ -268,6 +245,8 @@ private final class HistoryCellView: NSTableCellView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "")
     private let favoriteButton = NSButton()
+    private let textStack = NSStackView()
+    private let rightStack = NSStackView()
     private var trackingAreaRef: NSTrackingArea?
     private var onFavorite: (() -> Void)?
 
@@ -282,17 +261,11 @@ private final class HistoryCellView: NSTableCellView {
     }
 
     private func buildUI() {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.spacing = 10
-        row.alignment = .centerY
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-
-        let textStack = NSStackView()
         textStack.orientation = .vertical
         textStack.spacing = 4
         textStack.alignment = .leading
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(textStack)
 
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
         titleLabel.alignment = .left
@@ -322,18 +295,27 @@ private final class HistoryCellView: NSTableCellView {
         favoriteButton.setContentHuggingPriority(.required, for: .horizontal)
         favoriteButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        rightStack.orientation = .horizontal
+        rightStack.spacing = 8
+        rightStack.alignment = .centerY
+        rightStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rightStack)
+
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(metaLabel)
-        row.addArrangedSubview(textStack)
-        row.addArrangedSubview(timeLabel)
-        row.addArrangedSubview(favoriteButton)
+        rightStack.addArrangedSubview(timeLabel)
+        rightStack.addArrangedSubview(favoriteButton)
 
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -6),
-            textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
+            textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -12),
+            textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            rightStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            rightStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            timeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 58),
+            favoriteButton.widthAnchor.constraint(equalToConstant: 18),
+            favoriteButton.heightAnchor.constraint(equalToConstant: 18)
         ])
     }
 
