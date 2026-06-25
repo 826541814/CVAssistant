@@ -23,6 +23,17 @@ swift run CVAssistant
 
 首次运行后应用会出现在 macOS 菜单栏。按 `Option + Command + V` 可呼出历史窗口。
 
+## 本机安装包
+
+当前阶段生成未签名、未公证的本机测试包：
+
+```bash
+swift Scripts/generate_icon.swift
+Scripts/package_app.sh
+```
+
+构建完成后可直接打开 `dist/CVAssistant.app`，也可以把它拖到 `/Applications`。压缩包会同时输出到 `dist/CVAssistant.zip`。
+
 ## 验证
 
 ```bash
