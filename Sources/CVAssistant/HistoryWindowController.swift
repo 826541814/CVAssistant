@@ -53,8 +53,8 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
         let root = NSStackView()
         root.orientation = .vertical
-        root.spacing = 8
-        root.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 12, right: 14)
+        root.spacing = 0
+        root.edgeInsets = NSEdgeInsetsZero
         root.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(root)
 
@@ -66,6 +66,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         titleBar.orientation = .horizontal
         titleBar.spacing = 10
         titleBar.alignment = .centerY
+        titleBar.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
         titleBar.translatesAutoresizingMaskIntoConstraints = false
 
         let trafficLightSpacer = NSView()
@@ -102,6 +103,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         footer.orientation = .horizontal
         footer.spacing = 8
         footer.alignment = .centerY
+        footer.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 6, right: 14)
 
         let copyButton = NSButton(title: "复制", target: self, action: #selector(copySelectedItemAction))
         let favoriteButton = NSButton(title: "收藏/取消", target: self, action: #selector(toggleFavorite))
@@ -118,14 +120,18 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
         searchField.placeholderString = "搜索文本、链接或来源 App"
         searchField.delegate = self
-        root.addArrangedSubview(searchField)
+        let searchContainer = NSStackView()
+        searchContainer.orientation = .horizontal
+        searchContainer.edgeInsets = NSEdgeInsets(top: 4, left: 14, bottom: 12, right: 14)
+        searchContainer.addArrangedSubview(searchField)
+        root.addArrangedSubview(searchContainer)
 
         NSLayoutConstraint.activate([
             root.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             root.topAnchor.constraint(equalTo: contentView.topAnchor),
             root.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            titleBar.heightAnchor.constraint(equalToConstant: 34),
+            titleBar.heightAnchor.constraint(equalToConstant: 44),
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 320)
         ])
     }
