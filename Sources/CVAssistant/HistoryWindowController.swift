@@ -143,7 +143,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        52
+        76
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -246,9 +246,10 @@ private final class HistoryCellView: NSTableCellView {
     private let timeLabel = NSTextField(labelWithString: "")
     private let favoriteButton = NSButton()
     private let textStack = NSStackView()
-    private let rightStack = NSStackView()
+    private let rightContainer = NSView()
     private var trackingAreaRef: NSTrackingArea?
     private var onFavorite: (() -> Void)?
+    private var isFavorite = false
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -270,7 +271,7 @@ private final class HistoryCellView: NSTableCellView {
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
         titleLabel.alignment = .left
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
+        titleLabel.maximumNumberOfLines = 3
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         metaLabel.font = .systemFont(ofSize: 11)
@@ -295,25 +296,30 @@ private final class HistoryCellView: NSTableCellView {
         favoriteButton.setContentHuggingPriority(.required, for: .horizontal)
         favoriteButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        rightStack.orientation = .horizontal
-        rightStack.spacing = 8
-        rightStack.alignment = .centerY
-        rightStack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(rightStack)
+        rightContainer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rightContainer)
 
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(metaLabel)
-        rightStack.addArrangedSubview(timeLabel)
-        rightStack.addArrangedSubview(favoriteButton)
+        timeLabel.translatesAutoresizingMaskIntoConstraints = false
+        favoriteButton.translatesAutoresizingMaskIntoConstraints = false
+        rightContainer.addSubview(timeLabel)
+        rightContainer.addSubview(favoriteButton)
 
         NSLayoutConstraint.activate([
             textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -12),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightContainer.leadingAnchor, constant: -12),
             textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
-            rightStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            rightStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            timeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 58),
+            rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            rightContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
+            rightContainer.widthAnchor.constraint(equalToConstant: 72),
+            rightContainer.heightAnchor.constraint(equalToConstant: 22),
+            timeLabel.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor),
+            timeLabel.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
+            timeLabel.centerYAnchor.constraint(equalTo: rightContainer.centerYAnchor),
+            favoriteButton.centerXAnchor.constraint(equalTo: rightContainer.centerXAnchor),
+            favoriteButton.centerYAnchor.constraint(equalTo: rightContainer.centerYAnchor),
             favoriteButton.widthAnchor.constraint(equalToConstant: 18),
             favoriteButton.heightAnchor.constraint(equalToConstant: 18)
         ])
@@ -335,15 +341,16 @@ private final class HistoryCellView: NSTableCellView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        favoriteButton.alphaValue = 1
+        showFavoriteButton(true)
     }
 
     override func mouseExited(with event: NSEvent) {
-        favoriteButton.alphaValue = favoriteButton.state == .on ? 1 : 0
+        showFavoriteButton(isFavorite)
     }
 
     func configure(with item: ClipboardItem, onFavorite: @escaping () -> Void) {
         self.onFavorite = onFavorite
+        isFavorite = item.isFavorite
         titleLabel.stringValue = item.previewText.isEmpty ? "空内容" : item.previewText
         let typeText = item.contentType == .url ? "链接" : "文本"
         let source = item.sourceAppName ?? "未知来源"
@@ -355,12 +362,17 @@ private final class HistoryCellView: NSTableCellView {
             systemSymbolName: item.isFavorite ? "star.fill" : "star",
             accessibilityDescription: item.isFavorite ? "取消收藏" : "收藏"
         )
-        favoriteButton.alphaValue = item.isFavorite ? 1 : 0
+        showFavoriteButton(item.isFavorite)
         setAccessibilityLabel("\(typeText)，\(item.previewText)，来源 \(source)，\(Self.relativeDate(item.createdAt))")
     }
 
     @objc private func favoriteClicked() {
         onFavorite?()
+    }
+
+    private func showFavoriteButton(_ show: Bool) {
+        favoriteButton.alphaValue = show ? 1 : 0
+        timeLabel.alphaValue = show ? 0 : 1
     }
 
     private static func relativeDate(_ date: Date) -> String {

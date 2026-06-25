@@ -55,11 +55,15 @@ public enum ClipboardNormalizer {
     public static func preview(for text: String, limit: Int = 320) -> String {
         let normalized = normalizedText(text)
             .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-        if normalized.count <= limit {
-            return normalized
+        let lines = normalized.components(separatedBy: .newlines)
+        let threeLinePreview = lines.prefix(3).joined(separator: "\n")
+        let hasMoreLines = lines.count > 3
+
+        if threeLinePreview.count <= limit {
+            return hasMoreLines ? threeLinePreview + "..." : threeLinePreview
         }
-        let endIndex = normalized.index(normalized.startIndex, offsetBy: limit)
-        return String(normalized[..<endIndex]) + "..."
+        let endIndex = threeLinePreview.index(threeLinePreview.startIndex, offsetBy: limit)
+        return String(threeLinePreview[..<endIndex]) + "..."
     }
 
     public static func contentType(for text: String) -> ClipboardContentType {

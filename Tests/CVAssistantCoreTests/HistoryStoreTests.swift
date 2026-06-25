@@ -8,6 +8,11 @@ import Testing
     #expect(ClipboardNormalizer.hash(for: text) == ClipboardNormalizer.hash(for: "https://example.com/path"))
 }
 
+@Test func previewUsesAtMostThreeLines() {
+    let preview = ClipboardNormalizer.preview(for: "第一行\n第二行\n第三行\n第四行")
+    #expect(preview == "第一行\n第二行\n第三行...")
+}
+
 @Test func settingsClampHistoryLimit() {
     #expect(AppSettings.clampedHistoryLimit(1) == 20)
     #expect(AppSettings.clampedHistoryLimit(500) == 500)
