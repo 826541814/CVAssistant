@@ -143,7 +143,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        76
+        72
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -270,9 +270,14 @@ private final class HistoryCellView: NSTableCellView {
 
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
         titleLabel.alignment = .left
-        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.maximumNumberOfLines = 3
+        titleLabel.cell?.wraps = true
+        titleLabel.cell?.truncatesLastVisibleLine = true
+        titleLabel.wantsLayer = true
+        titleLabel.layer?.masksToBounds = true
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         metaLabel.font = .systemFont(ofSize: 11)
         metaLabel.textColor = .secondaryLabelColor
@@ -308,9 +313,12 @@ private final class HistoryCellView: NSTableCellView {
 
         NSLayoutConstraint.activate([
             textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 6),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -6),
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightContainer.leadingAnchor, constant: -12),
             textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            titleLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 45),
             rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             rightContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
             rightContainer.widthAnchor.constraint(equalToConstant: 72),
@@ -351,7 +359,8 @@ private final class HistoryCellView: NSTableCellView {
     func configure(with item: ClipboardItem, onFavorite: @escaping () -> Void) {
         self.onFavorite = onFavorite
         isFavorite = item.isFavorite
-        titleLabel.stringValue = item.previewText.isEmpty ? "空内容" : item.previewText
+        titleLabel.stringValue = Self.displayPreview(from: item.previewText)
+        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 112)
         let typeText = item.contentType == .url ? "链接" : "文本"
         let source = item.sourceAppName ?? "未知来源"
         let favorite = item.isFavorite ? " · 已收藏" : ""
@@ -373,6 +382,19 @@ private final class HistoryCellView: NSTableCellView {
     private func showFavoriteButton(_ show: Bool) {
         favoriteButton.alphaValue = show ? 1 : 0
         timeLabel.alphaValue = show ? 0 : 1
+    }
+
+    private static func displayPreview(from text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "空内容"
+        }
+
+        let lines = trimmed
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .components(separatedBy: .newlines)
+        let preview = lines.prefix(3).joined(separator: "\n")
+        return lines.count > 3 && !preview.hasSuffix("...") ? preview + "..." : preview
     }
 
     private static func relativeDate(_ date: Date) -> String {
