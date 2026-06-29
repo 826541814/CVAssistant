@@ -1,7 +1,7 @@
 import AppKit
 import CVAssistantCore
 
-final class HistoryWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+final class HistoryWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSWindowDelegate {
     private let store: HistoryStore
     private let settings: AppSettings
     private var items: [ClipboardItem] = []
@@ -31,10 +31,12 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        window.minSize = NSSize(width: 360, height: 320)
+        window.minSize = NSSize(width: 300, height: 320)
         window.center()
         super.init(window: window)
+        window.delegate = self
         buildUI()
+        updateCompactChrome()
         installKeyEventMonitor()
         refreshAndFocus()
     }
@@ -73,6 +75,8 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         statusLabel.textColor = .tertiaryLabelColor
         statusLabel.alignment = .right
         statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         titleBar.addSubview(statusLabel)
         root.addArrangedSubview(titleBar)
@@ -122,6 +126,15 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 140),
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 230)
         ])
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        updateCompactChrome()
+    }
+
+    private func updateCompactChrome() {
+        guard let width = window?.contentView?.bounds.width else { return }
+        statusLabel.isHidden = width < 420
     }
 
     func controlTextDidChange(_ obj: Notification) {
