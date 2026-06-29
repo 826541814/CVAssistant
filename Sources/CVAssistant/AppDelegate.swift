@@ -5,6 +5,7 @@ import CVAssistantCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings()
+    private let singleInstanceCoordinator = SingleInstanceCoordinator()
     private var store: HistoryStore!
     private var monitor: PasteboardMonitor!
     private var historyWindowController: HistoryWindowController!
@@ -13,6 +14,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard singleInstanceCoordinator.acquire() else {
+            singleInstanceCoordinator.requestActivationOfRunningInstance()
+            NSApp.terminate(nil)
+            return
+        }
+
         do {
             store = try HistoryStore()
         } catch {
@@ -26,13 +33,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.start()
         configureStatusItem()
         configureHotKey()
+        installSingleInstanceActivationObserver()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        DistributedNotificationCenter.default().removeObserver(self)
+        singleInstanceCoordinator.release()
     }
 
     private func configureStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: "剪贴板历史")
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.imagePosition = .imageLeading
+        updateStatusIcon()
         rebuildMenu()
+    }
+
+    private func updateStatusIcon() {
+        statusItem.button?.image = StatusItemIconFactory.makeIcon(isPaused: settings.isRecordingPaused)
+        statusItem.button?.toolTip = settings.isRecordingPaused ? "CVAssistant：记录已暂停" : "CVAssistant：正在记录剪贴板"
     }
 
     private func rebuildMenu() {
@@ -65,12 +83,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    private func installSingleInstanceActivationObserver() {
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleActivationRequest(_:)),
+            name: SingleInstanceCoordinator.activationNotificationName,
+            object: nil
+        )
+    }
+
     @objc private func reloadHotKey() {
         hotKey?.unregister()
         hotKey = GlobalHotKey(keyCode: UInt32(settings.hotKeyCode), modifiers: UInt32(settings.hotKeyModifiers)) { [weak self] in
             self?.showHistory()
         }
         hotKey?.register()
+    }
+
+    @objc private func handleActivationRequest(_ notification: Notification) {
+        showHistory()
     }
 
     @objc private func showHistory() {
@@ -86,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleRecording() {
         settings.isRecordingPaused.toggle()
+        updateStatusIcon()
         rebuildMenu()
     }
 
