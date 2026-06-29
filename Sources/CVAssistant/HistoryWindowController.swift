@@ -22,7 +22,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         self.settings = settings
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 440),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -31,6 +31,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
+        window.minSize = NSSize(width: 360, height: 320)
         window.center()
         super.init(window: window)
         buildUI()
@@ -77,9 +78,12 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         root.addArrangedSubview(titleBar)
 
         let scrollView = NSScrollView()
+        scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
         scrollView.documentView = tableView
         tableView.headerView = nil
+        tableView.rowSizeStyle = .small
+        tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.delegate = self
         tableView.dataSource = self
         tableView.doubleAction = #selector(copySelectedItemAction)
@@ -95,10 +99,12 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         root.addArrangedSubview(scrollView)
 
         searchField.placeholderString = "搜索文本、链接或来源 App"
+        searchField.controlSize = .small
+        searchField.font = .systemFont(ofSize: 12)
         searchField.delegate = self
         let searchContainer = NSStackView()
         searchContainer.orientation = .horizontal
-        searchContainer.edgeInsets = NSEdgeInsets(top: 4, left: 14, bottom: 12, right: 14)
+        searchContainer.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 8, right: 10)
         searchContainer.addArrangedSubview(searchField)
         root.addArrangedSubview(searchContainer)
 
@@ -107,14 +113,14 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             root.topAnchor.constraint(equalTo: contentView.topAnchor),
             root.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            titleBar.heightAnchor.constraint(equalToConstant: 44),
+            titleBar.heightAnchor.constraint(equalToConstant: 38),
             filterControl.centerXAnchor.constraint(equalTo: titleBar.centerXAnchor),
-            filterControl.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 3),
-            statusLabel.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -14),
-            statusLabel.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 3),
-            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: filterControl.trailingAnchor, constant: 12),
-            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 190),
-            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 320)
+            filterControl.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 2),
+            statusLabel.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -10),
+            statusLabel.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 2),
+            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: filterControl.trailingAnchor, constant: 8),
+            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 140),
+            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 230)
         ])
     }
 
@@ -143,7 +149,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        72
+        62
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -263,12 +269,12 @@ private final class HistoryCellView: NSTableCellView {
 
     private func buildUI() {
         textStack.orientation = .vertical
-        textStack.spacing = 4
+        textStack.spacing = 2
         textStack.alignment = .leading
         textStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textStack)
 
-        titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
         titleLabel.alignment = .left
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.maximumNumberOfLines = 3
@@ -279,13 +285,13 @@ private final class HistoryCellView: NSTableCellView {
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
-        metaLabel.font = .systemFont(ofSize: 11)
+        metaLabel.font = .systemFont(ofSize: 10.5)
         metaLabel.textColor = .secondaryLabelColor
         metaLabel.alignment = .left
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
         timeLabel.textColor = .secondaryLabelColor
         timeLabel.alignment = .right
         timeLabel.lineBreakMode = .byTruncatingTail
@@ -312,16 +318,16 @@ private final class HistoryCellView: NSTableCellView {
         rightContainer.addSubview(favoriteButton)
 
         NSLayoutConstraint.activate([
-            textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            textStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 6),
-            textStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -6),
+            textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4),
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightContainer.leadingAnchor, constant: -12),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightContainer.leadingAnchor, constant: -8),
             textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
-            titleLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 45),
-            rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            titleLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 42),
+            rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             rightContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-            rightContainer.widthAnchor.constraint(equalToConstant: 72),
+            rightContainer.widthAnchor.constraint(equalToConstant: 66),
             rightContainer.heightAnchor.constraint(equalToConstant: 22),
             timeLabel.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor),
             timeLabel.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
@@ -360,7 +366,7 @@ private final class HistoryCellView: NSTableCellView {
         self.onFavorite = onFavorite
         isFavorite = item.isFavorite
         titleLabel.stringValue = Self.displayPreview(from: item.previewText)
-        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 112)
+        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 90)
         let typeText = item.contentType == .url ? "链接" : "文本"
         let source = item.sourceAppName ?? "未知来源"
         let favorite = item.isFavorite ? " · 已收藏" : ""
