@@ -64,6 +64,8 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         filterControl.target = self
         filterControl.action = #selector(filterChanged)
         filterControl.selectedSegment = FilterMode.all.rawValue
+        filterControl.setWidth(76, forSegment: FilterMode.all.rawValue)
+        filterControl.setWidth(76, forSegment: FilterMode.favorites.rawValue)
 
         let titleBar = NSView()
         titleBar.translatesAutoresizingMaskIntoConstraints = false
@@ -120,6 +122,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             titleBar.heightAnchor.constraint(equalToConstant: 38),
             filterControl.centerXAnchor.constraint(equalTo: titleBar.centerXAnchor),
             filterControl.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 2),
+            filterControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 152),
             statusLabel.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -10),
             statusLabel.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 2),
             statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: filterControl.trailingAnchor, constant: 8),
@@ -143,8 +146,13 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     private func installKeyEventMonitor() {
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self,
-                  self.window?.isKeyWindow == true,
+            guard let self else { return event }
+            if self.handleSearchEditingShortcut(event) {
+                return nil
+            }
+
+            guard self.window?.isKeyWindow == true,
+                  !self.isEditingText,
                   event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
                   event.charactersIgnoringModifiers?.lowercased() == "c",
                   self.selectedItem != nil
@@ -155,6 +163,37 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             self.copySelectedItem(shouldClose: false)
             return nil
         }
+    }
+
+    private func handleSearchEditingShortcut(_ event: NSEvent) -> Bool {
+        guard window?.isKeyWindow == true,
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
+              let key = event.charactersIgnoringModifiers?.lowercased(),
+              let editor = window?.firstResponder as? NSTextView,
+              let currentEditor = searchField.currentEditor(),
+              editor === currentEditor
+        else {
+            return false
+        }
+
+        switch key {
+        case "a":
+            editor.selectAll(nil)
+        case "c":
+            editor.copy(nil)
+        case "v":
+            editor.paste(nil)
+        case "x":
+            editor.cut(nil)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private var isEditingText: Bool {
+        guard let firstResponder = window?.firstResponder else { return false }
+        return firstResponder is NSTextView || firstResponder === searchField.currentEditor()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
@@ -266,6 +305,7 @@ private final class HistoryCellView: NSTableCellView {
     private let favoriteButton = NSButton()
     private let textStack = NSStackView()
     private let rightContainer = NSView()
+    private let actionStack = NSStackView()
     private var trackingAreaRef: NSTrackingArea?
     private var onFavorite: (() -> Void)?
     private var isFavorite = false
@@ -317,6 +357,7 @@ private final class HistoryCellView: NSTableCellView {
         favoriteButton.target = self
         favoriteButton.action = #selector(favoriteClicked)
         favoriteButton.alphaValue = 0
+        favoriteButton.isHidden = true
         favoriteButton.setContentHuggingPriority(.required, for: .horizontal)
         favoriteButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -325,10 +366,13 @@ private final class HistoryCellView: NSTableCellView {
 
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(metaLabel)
-        timeLabel.translatesAutoresizingMaskIntoConstraints = false
-        favoriteButton.translatesAutoresizingMaskIntoConstraints = false
-        rightContainer.addSubview(timeLabel)
-        rightContainer.addSubview(favoriteButton)
+        actionStack.orientation = .vertical
+        actionStack.spacing = 2
+        actionStack.alignment = .trailing
+        actionStack.translatesAutoresizingMaskIntoConstraints = false
+        actionStack.addArrangedSubview(timeLabel)
+        actionStack.addArrangedSubview(favoriteButton)
+        rightContainer.addSubview(actionStack)
 
         NSLayoutConstraint.activate([
             textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -341,12 +385,11 @@ private final class HistoryCellView: NSTableCellView {
             rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             rightContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
             rightContainer.widthAnchor.constraint(equalToConstant: 66),
-            rightContainer.heightAnchor.constraint(equalToConstant: 22),
-            timeLabel.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor),
-            timeLabel.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
-            timeLabel.centerYAnchor.constraint(equalTo: rightContainer.centerYAnchor),
-            favoriteButton.centerXAnchor.constraint(equalTo: rightContainer.centerXAnchor),
-            favoriteButton.centerYAnchor.constraint(equalTo: rightContainer.centerYAnchor),
+            rightContainer.heightAnchor.constraint(equalToConstant: 40),
+            actionStack.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
+            actionStack.topAnchor.constraint(equalTo: rightContainer.topAnchor),
+            actionStack.bottomAnchor.constraint(lessThanOrEqualTo: rightContainer.bottomAnchor),
+            timeLabel.widthAnchor.constraint(equalTo: rightContainer.widthAnchor),
             favoriteButton.widthAnchor.constraint(equalToConstant: 18),
             favoriteButton.heightAnchor.constraint(equalToConstant: 18)
         ])
@@ -372,7 +415,7 @@ private final class HistoryCellView: NSTableCellView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        showFavoriteButton(isFavorite)
+        showFavoriteButton(false)
     }
 
     func configure(with item: ClipboardItem, onFavorite: @escaping () -> Void) {
@@ -390,7 +433,7 @@ private final class HistoryCellView: NSTableCellView {
             systemSymbolName: item.isFavorite ? "star.fill" : "star",
             accessibilityDescription: item.isFavorite ? "取消收藏" : "收藏"
         )
-        showFavoriteButton(item.isFavorite)
+        showFavoriteButton(false)
         setAccessibilityLabel("\(typeText)，\(item.previewText)，来源 \(source)，\(Self.relativeDate(item.createdAt))")
     }
 
@@ -399,8 +442,9 @@ private final class HistoryCellView: NSTableCellView {
     }
 
     private func showFavoriteButton(_ show: Bool) {
+        favoriteButton.isHidden = !show
         favoriteButton.alphaValue = show ? 1 : 0
-        timeLabel.alphaValue = show ? 0 : 1
+        timeLabel.alphaValue = 1
     }
 
     private static func displayPreview(from text: String) -> String {

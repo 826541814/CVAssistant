@@ -70,6 +70,27 @@ public final class HistoryStore: @unchecked Sendable {
                 return nil
             }
 
+            if let existingID = try existingItemID(for: hash) {
+                let promotedAt = Date()
+                try execute(
+                    """
+                    UPDATE clipboard_items
+                    SET created_at = ?,
+                        source_app_name = ?,
+                        source_app_bundle_id = ?
+                    WHERE id = ?
+                    """,
+                    [
+                        promotedAt.timeIntervalSince1970,
+                        sourceAppName,
+                        sourceAppBundleID,
+                        existingID
+                    ]
+                )
+                try trim(to: maxItems)
+                return try item(id: existingID)
+            }
+
             let item = ClipboardItem(
                 contentType: ClipboardNormalizer.contentType(for: normalized),
                 previewText: ClipboardNormalizer.preview(for: normalized),
@@ -248,6 +269,36 @@ public final class HistoryStore: @unchecked Sendable {
             return nil
         }
         return String(cString: cString)
+    }
+
+    private func existingItemID(for contentHash: String) throws -> String? {
+        var statement: OpaquePointer?
+        try prepare(
+            "SELECT id FROM clipboard_items WHERE content_hash = ? ORDER BY created_at DESC LIMIT 1",
+            &statement
+        )
+        defer { sqlite3_finalize(statement) }
+        try bind([contentHash], to: statement)
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let cString = sqlite3_column_text(statement, 0)
+        else {
+            return nil
+        }
+        return String(cString: cString)
+    }
+
+    private func item(id: String) throws -> ClipboardItem? {
+        try fetch(
+            """
+            SELECT id, content_type, preview_text, full_text, source_app_name,
+                   source_app_bundle_id, content_hash, created_at, use_count,
+                   is_favorite, is_pinned
+            FROM clipboard_items
+            WHERE id = ?
+            LIMIT 1
+            """,
+            [id]
+        ).first
     }
 
     private func fetch(_ sql: String, _ values: [Any?]) throws -> [ClipboardItem] {

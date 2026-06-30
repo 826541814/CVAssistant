@@ -65,3 +65,23 @@ import Testing
     #expect(favorites.map(\.id) == [favorite.id])
     #expect(!favorites.map(\.id).contains(normal.id))
 }
+
+@Test func storePromotesExistingItemWhenCopiedAgain() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = try HistoryStore(path: directory.appendingPathComponent("history.sqlite"))
+
+    let first = try #require(try store.addText("重复内容", sourceAppName: "A", sourceAppBundleID: "a", maxItems: 20))
+    _ = try #require(try store.addText("中间内容", sourceAppName: "B", sourceAppBundleID: "b", maxItems: 20))
+    _ = try #require(try store.addText("最新内容", sourceAppName: "C", sourceAppBundleID: "c", maxItems: 20))
+
+    Thread.sleep(forTimeInterval: 0.01)
+    let promoted = try #require(try store.addText("重复内容", sourceAppName: "D", sourceAppBundleID: "d", maxItems: 20))
+    let items = try store.query()
+
+    #expect(promoted.id == first.id)
+    #expect(items.map(\.id).first == first.id)
+    #expect(try store.count() == 3)
+    #expect(items.first?.sourceAppName == "D")
+}
