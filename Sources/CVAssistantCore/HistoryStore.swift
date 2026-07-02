@@ -61,16 +61,92 @@ public final class HistoryStore: @unchecked Sendable {
         sourceAppBundleID: String?,
         maxItems: Int
     ) throws -> ClipboardItem? {
-        try queue.sync {
-            let normalized = ClipboardNormalizer.normalizedText(text)
-            guard !normalized.isEmpty else { return nil }
+        let normalized = ClipboardNormalizer.normalizedText(text)
+        guard !normalized.isEmpty else { return nil }
 
-            let hash = ClipboardNormalizer.hash(for: normalized)
-            if try latestContentHash() == hash {
+        return try addItem(
+            contentType: ClipboardNormalizer.contentType(for: normalized),
+            previewText: ClipboardNormalizer.preview(for: normalized),
+            fullText: normalized,
+            metadataJSON: nil,
+            thumbnailPath: nil,
+            contentHash: ClipboardNormalizer.hash(for: normalized),
+            sourceAppName: sourceAppName,
+            sourceAppBundleID: sourceAppBundleID,
+            maxItems: maxItems
+        )
+    }
+
+    public func addFileURLs(
+        _ urls: [URL],
+        sourceAppName: String?,
+        sourceAppBundleID: String?,
+        maxItems: Int
+    ) throws -> ClipboardItem? {
+        let paths = urls
+            .filter(\.isFileURL)
+            .map { $0.standardizedFileURL.path }
+        guard !paths.isEmpty else { return nil }
+
+        let metadata = ClipboardFileMetadata(paths: paths)
+        let preview = Self.filePreview(for: paths)
+        let fullText = paths.joined(separator: "\n")
+        let hash = ClipboardNormalizer.hash(forFilePaths: paths)
+
+        return try addItem(
+            contentType: .file,
+            previewText: preview,
+            fullText: fullText,
+            metadataJSON: ClipboardMetadataCodec.encode(metadata),
+            thumbnailPath: nil,
+            contentHash: hash,
+            sourceAppName: sourceAppName,
+            sourceAppBundleID: sourceAppBundleID,
+            maxItems: maxItems
+        )
+    }
+
+    public func addImage(
+        metadata: ClipboardImageMetadata,
+        thumbnailPath: String?,
+        contentHash: String,
+        sourceAppName: String?,
+        sourceAppBundleID: String?,
+        maxItems: Int
+    ) throws -> ClipboardItem? {
+        let sizeText = "\(metadata.width) × \(metadata.height)"
+        let preview = metadata.width > 0 && metadata.height > 0 ? "图片 \(sizeText)" : "图片"
+
+        return try addItem(
+            contentType: .image,
+            previewText: preview,
+            fullText: metadata.imagePath,
+            metadataJSON: ClipboardMetadataCodec.encode(metadata),
+            thumbnailPath: thumbnailPath,
+            contentHash: contentHash,
+            sourceAppName: sourceAppName,
+            sourceAppBundleID: sourceAppBundleID,
+            maxItems: maxItems
+        )
+    }
+
+    private func addItem(
+        contentType: ClipboardContentType,
+        previewText: String,
+        fullText: String,
+        metadataJSON: String?,
+        thumbnailPath: String?,
+        contentHash: String,
+        sourceAppName: String?,
+        sourceAppBundleID: String?,
+        maxItems: Int
+    ) throws -> ClipboardItem? {
+        try queue.sync {
+            if try latestContentHash() == contentHash {
                 return nil
             }
 
-            if let existingID = try existingItemID(for: hash) {
+            if let existingID = try existingItemID(for: contentHash) {
                 let promotedAt = Date()
                 try execute(
                     """
@@ -92,12 +168,14 @@ public final class HistoryStore: @unchecked Sendable {
             }
 
             let item = ClipboardItem(
-                contentType: ClipboardNormalizer.contentType(for: normalized),
-                previewText: ClipboardNormalizer.preview(for: normalized),
-                fullText: normalized,
+                contentType: contentType,
+                previewText: previewText,
+                fullText: fullText,
+                metadataJSON: metadataJSON,
+                thumbnailPath: thumbnailPath,
                 sourceAppName: sourceAppName,
                 sourceAppBundleID: sourceAppBundleID,
-                contentHash: hash
+                contentHash: contentHash
             )
 
             try execute(
@@ -105,8 +183,8 @@ public final class HistoryStore: @unchecked Sendable {
                 INSERT INTO clipboard_items (
                   id, content_type, preview_text, full_text, source_app_name,
                   source_app_bundle_id, content_hash, created_at, use_count,
-                  is_favorite, is_pinned
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  is_favorite, is_pinned, metadata_json, thumbnail_path
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     item.id,
@@ -119,7 +197,9 @@ public final class HistoryStore: @unchecked Sendable {
                     item.createdAt.timeIntervalSince1970,
                     item.useCount,
                     item.isFavorite ? 1 : 0,
-                    item.isPinned ? 1 : 0
+                    item.isPinned ? 1 : 0,
+                    item.metadataJSON,
+                    item.thumbnailPath
                 ]
             )
             try trim(to: maxItems)
@@ -140,7 +220,7 @@ public final class HistoryStore: @unchecked Sendable {
                     """
                     SELECT id, content_type, preview_text, full_text, source_app_name,
                            source_app_bundle_id, content_hash, created_at, use_count,
-                           is_favorite, is_pinned
+                           is_favorite, is_pinned, metadata_json, thumbnail_path
                     FROM clipboard_items
                     \(favoriteFilter)
                     ORDER BY is_pinned DESC, created_at DESC
@@ -156,7 +236,7 @@ public final class HistoryStore: @unchecked Sendable {
                 """
                 SELECT id, content_type, preview_text, full_text, source_app_name,
                        source_app_bundle_id, content_hash, created_at, use_count,
-                       is_favorite, is_pinned
+                       is_favorite, is_pinned, metadata_json, thumbnail_path
                 FROM clipboard_items
                 WHERE (
                     preview_text LIKE ? ESCAPE '\\'
@@ -172,9 +252,13 @@ public final class HistoryStore: @unchecked Sendable {
         }
     }
 
-    public func deleteItem(id: String) throws {
+    public func deleteItem(id: String, preserveResources: Bool = false) throws {
         try queue.sync {
+            let deletedItem = try item(id: id)
             try execute("DELETE FROM clipboard_items WHERE id = ?", [id])
+            if !preserveResources, let deletedItem {
+                purgeResources(for: deletedItem)
+            }
         }
     }
 
@@ -185,8 +269,8 @@ public final class HistoryStore: @unchecked Sendable {
                 INSERT OR REPLACE INTO clipboard_items (
                   id, content_type, preview_text, full_text, source_app_name,
                   source_app_bundle_id, content_hash, created_at, use_count,
-                  is_favorite, is_pinned
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  is_favorite, is_pinned, metadata_json, thumbnail_path
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     item.id,
@@ -199,7 +283,9 @@ public final class HistoryStore: @unchecked Sendable {
                     item.createdAt.timeIntervalSince1970,
                     item.useCount,
                     item.isFavorite ? 1 : 0,
-                    item.isPinned ? 1 : 0
+                    item.isPinned ? 1 : 0,
+                    item.metadataJSON,
+                    item.thumbnailPath
                 ]
             )
         }
@@ -207,7 +293,20 @@ public final class HistoryStore: @unchecked Sendable {
 
     public func clearAll() throws {
         try queue.sync {
+            let items = try fetch(Self.baseSelectSQL, [])
             try execute("DELETE FROM clipboard_items", [])
+            items.forEach { purgeResources(for: $0) }
+        }
+    }
+
+    public func purgeResources(for item: ClipboardItem) {
+        guard item.contentType == .image else { return }
+
+        let metadata = ClipboardMetadataCodec.decode(ClipboardImageMetadata.self, from: item.metadataJSON)
+        let paths = [metadata?.imagePath, item.thumbnailPath].compactMap(\.self)
+        paths.forEach { path in
+            guard Self.isManagedResourcePath(path) else { return }
+            try? FileManager.default.removeItem(atPath: path)
         }
     }
 
@@ -252,11 +351,15 @@ public final class HistoryStore: @unchecked Sendable {
               created_at REAL NOT NULL,
               use_count INTEGER NOT NULL DEFAULT 0,
               is_favorite INTEGER NOT NULL DEFAULT 0,
-              is_pinned INTEGER NOT NULL DEFAULT 0
+              is_pinned INTEGER NOT NULL DEFAULT 0,
+              metadata_json TEXT,
+              thumbnail_path TEXT
             );
             """,
             []
         )
+        try addColumnIfMissing(name: "metadata_json", definition: "metadata_json TEXT")
+        try addColumnIfMissing(name: "thumbnail_path", definition: "thumbnail_path TEXT")
         try execute(
             "CREATE INDEX IF NOT EXISTS idx_clipboard_items_created_at ON clipboard_items(created_at DESC)",
             []
@@ -269,6 +372,18 @@ public final class HistoryStore: @unchecked Sendable {
 
     private func trim(to maxItems: Int) throws {
         let maxItems = AppSettings.clampedHistoryLimit(maxItems)
+        let itemsToRemove = try fetch(
+            """
+            \(Self.baseSelectSQL)
+            WHERE id IN (
+              SELECT id FROM clipboard_items
+              WHERE is_pinned = 0 AND is_favorite = 0
+              ORDER BY created_at DESC
+              LIMIT -1 OFFSET ?
+            )
+            """,
+            [maxItems]
+        )
         try execute(
             """
             DELETE FROM clipboard_items
@@ -281,6 +396,7 @@ public final class HistoryStore: @unchecked Sendable {
             """,
             [maxItems]
         )
+        itemsToRemove.forEach { purgeResources(for: $0) }
     }
 
     private func latestContentHash() throws -> String? {
@@ -317,10 +433,7 @@ public final class HistoryStore: @unchecked Sendable {
     private func item(id: String) throws -> ClipboardItem? {
         try fetch(
             """
-            SELECT id, content_type, preview_text, full_text, source_app_name,
-                   source_app_bundle_id, content_hash, created_at, use_count,
-                   is_favorite, is_pinned
-            FROM clipboard_items
+            \(Self.baseSelectSQL)
             WHERE id = ?
             LIMIT 1
             """,
@@ -341,6 +454,8 @@ public final class HistoryStore: @unchecked Sendable {
                 contentType: ClipboardContentType(rawValue: columnString(statement, 1) ?? "") ?? .plainText,
                 previewText: columnString(statement, 2) ?? "",
                 fullText: columnString(statement, 3) ?? "",
+                metadataJSON: columnString(statement, 11),
+                thumbnailPath: columnString(statement, 12),
                 sourceAppName: columnString(statement, 4),
                 sourceAppBundleID: columnString(statement, 5),
                 contentHash: columnString(statement, 6) ?? "",
@@ -400,5 +515,50 @@ public final class HistoryStore: @unchecked Sendable {
             return nil
         }
         return String(cString: cString)
+    }
+
+    private static let baseSelectSQL = """
+    SELECT id, content_type, preview_text, full_text, source_app_name,
+           source_app_bundle_id, content_hash, created_at, use_count,
+           is_favorite, is_pinned, metadata_json, thumbnail_path
+    FROM clipboard_items
+    """
+
+    private func addColumnIfMissing(name: String, definition: String) throws {
+        var statement: OpaquePointer?
+        try prepare("PRAGMA table_info(clipboard_items)", &statement)
+
+        var exists = false
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let columnName = columnString(statement, 1) else { continue }
+            if columnName == name {
+                exists = true
+                break
+            }
+        }
+        sqlite3_finalize(statement)
+
+        if !exists {
+            try execute("ALTER TABLE clipboard_items ADD COLUMN \(definition)", [])
+        }
+    }
+
+    private static func filePreview(for paths: [String]) -> String {
+        guard let first = paths.first else { return "文件" }
+        let firstName = URL(fileURLWithPath: first).lastPathComponent
+        if paths.count == 1 {
+            return "\(firstName)\n\(first)"
+        }
+        return "\(firstName) 等 \(paths.count) 个文件\n\(first)"
+    }
+
+    private static func isManagedResourcePath(_ path: String) -> Bool {
+        let managedDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("CVAssistant", isDirectory: true)
+            .appendingPathComponent("Resources", isDirectory: true)
+            .standardizedFileURL
+            .path
+        let standardizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        return standardizedPath.hasPrefix(managedDirectory + "/")
     }
 }

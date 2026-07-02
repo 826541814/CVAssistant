@@ -4,6 +4,8 @@ import Foundation
 public enum ClipboardContentType: String, Codable, Sendable {
     case plainText
     case url
+    case image
+    case file
 }
 
 public struct ClipboardItem: Identifiable, Equatable, Sendable {
@@ -11,6 +13,8 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
     public let contentType: ClipboardContentType
     public let previewText: String
     public let fullText: String
+    public let metadataJSON: String?
+    public let thumbnailPath: String?
     public let sourceAppName: String?
     public let sourceAppBundleID: String?
     public let contentHash: String
@@ -24,6 +28,8 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
         contentType: ClipboardContentType,
         previewText: String,
         fullText: String,
+        metadataJSON: String? = nil,
+        thumbnailPath: String? = nil,
         sourceAppName: String?,
         sourceAppBundleID: String?,
         contentHash: String,
@@ -36,6 +42,8 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
         self.contentType = contentType
         self.previewText = previewText
         self.fullText = fullText
+        self.metadataJSON = metadataJSON
+        self.thumbnailPath = thumbnailPath
         self.sourceAppName = sourceAppName
         self.sourceAppBundleID = sourceAppBundleID
         self.contentHash = contentHash
@@ -43,6 +51,42 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
         self.useCount = useCount
         self.isFavorite = isFavorite
         self.isPinned = isPinned
+    }
+}
+
+public struct ClipboardFileMetadata: Codable, Equatable, Sendable {
+    public let paths: [String]
+
+    public init(paths: [String]) {
+        self.paths = paths
+    }
+}
+
+public struct ClipboardImageMetadata: Codable, Equatable, Sendable {
+    public let imagePath: String
+    public let width: Int
+    public let height: Int
+    public let byteCount: Int
+
+    public init(imagePath: String, width: Int, height: Int, byteCount: Int) {
+        self.imagePath = imagePath
+        self.width = width
+        self.height = height
+        self.byteCount = byteCount
+    }
+}
+
+public enum ClipboardMetadataCodec {
+    public static func encode<T: Encodable>(_ value: T) -> String? {
+        let encoder = JSONEncoder()
+        guard let data = try? encoder.encode(value) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public static func decode<T: Decodable>(_ type: T.Type, from json: String?) -> T? {
+        guard let json, let data = json.data(using: .utf8) else { return nil }
+        let decoder = JSONDecoder()
+        return try? decoder.decode(type, from: data)
     }
 }
 
@@ -79,7 +123,20 @@ public enum ClipboardNormalizer {
 
     public static func hash(for text: String) -> String {
         let data = Data(normalizedText(text).utf8)
+        return hash(for: data)
+    }
+
+    public static func hash(for data: Data) -> String {
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func hash(forResourceIdentifier identifier: String) -> String {
+        let data = Data(identifier.utf8)
+        return hash(for: data)
+    }
+
+    public static func hash(forFilePaths paths: [String]) -> String {
+        hash(forResourceIdentifier: "file:\(paths.joined(separator: "\u{1F}"))")
     }
 }

@@ -108,7 +108,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.addTableColumn(column)
         root.addArrangedSubview(scrollView)
 
-        searchField.placeholderString = "搜索文本、链接或来源 App"
+        searchField.placeholderString = "搜索文本、链接、文件或来源 App"
         searchField.controlSize = .small
         searchField.font = .systemFont(ofSize: 12)
         searchField.delegate = self
@@ -245,7 +245,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        62
+        70
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -290,8 +290,10 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     private func copySelectedItem(shouldClose: Bool) {
         guard let item = selectedItem else { return }
         NotificationCenter.default.post(name: .cvAssistantSuppressClipboardHash, object: item.contentHash)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(item.fullText, forType: .string)
+        guard writeItemToPasteboard(item) else {
+            statusLabel.stringValue = "复制失败，原内容可能不可用"
+            return
+        }
         try? store.incrementUseCount(id: item.id)
         statusLabel.stringValue = "已复制选中内容"
         if shouldClose {
@@ -299,11 +301,45 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         }
     }
 
+    private func writeItemToPasteboard(_ item: ClipboardItem) -> Bool {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+
+        switch item.contentType {
+        case .plainText, .url:
+            return pasteboard.setString(item.fullText, forType: .string)
+        case .file:
+            guard let metadata = ClipboardMetadataCodec.decode(ClipboardFileMetadata.self, from: item.metadataJSON),
+                  !metadata.paths.isEmpty,
+                  metadata.paths.allSatisfy({ FileManager.default.fileExists(atPath: $0) })
+            else {
+                return false
+            }
+            let urls = metadata.paths.map { URL(fileURLWithPath: $0) as NSURL }
+            return pasteboard.writeObjects(urls)
+        case .image:
+            guard let metadata = ClipboardMetadataCodec.decode(ClipboardImageMetadata.self, from: item.metadataJSON),
+                  let pngData = try? Data(contentsOf: URL(fileURLWithPath: metadata.imagePath))
+            else {
+                return false
+            }
+            pasteboard.declareTypes([.png, .tiff], owner: nil)
+            let wrotePNG = pasteboard.setData(pngData, forType: .png)
+            if let image = NSImage(data: pngData), let tiffData = image.tiffRepresentation {
+                pasteboard.setData(tiffData, forType: .tiff)
+            }
+            return wrotePNG
+        }
+    }
+
     @objc private func deleteSelectedItem() {
         guard let item = selectedItem else { return }
         let selectedRow = tableView.selectedRow
         do {
-            try store.deleteItem(id: item.id)
+            if let lastDeletedItem {
+                store.purgeResources(for: lastDeletedItem)
+            }
+            try store.deleteItem(id: item.id, preserveResources: true)
             lastDeletedItem = item
             reload()
             selectNearestRow(afterDeletingRow: selectedRow)
@@ -361,6 +397,10 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         do {
+            if let lastDeletedItem {
+                store.purgeResources(for: lastDeletedItem)
+            }
+            lastDeletedItem = nil
             try store.clearAll()
             reload()
         } catch {
@@ -380,9 +420,13 @@ private final class HistoryCellView: NSTableCellView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "")
     private let favoriteButton = NSButton()
+    private let visualContainer = NSView()
+    private let thumbnailImageView = NSImageView()
     private let textStack = NSStackView()
     private let rightContainer = NSView()
     private let actionStack = NSStackView()
+    private var visualWidthConstraint: NSLayoutConstraint?
+    private var textVisualGapConstraint: NSLayoutConstraint?
     private var trackingAreaRef: NSTrackingArea?
     private var onFavorite: (() -> Void)?
     private var isFavorite = false
@@ -398,13 +442,24 @@ private final class HistoryCellView: NSTableCellView {
     }
 
     private func buildUI() {
+        visualContainer.translatesAutoresizingMaskIntoConstraints = false
+        visualContainer.wantsLayer = true
+        visualContainer.layer?.cornerRadius = 5
+        visualContainer.layer?.masksToBounds = true
+        visualContainer.isHidden = true
+        addSubview(visualContainer)
+
+        thumbnailImageView.imageScaling = .scaleProportionallyUpOrDown
+        thumbnailImageView.translatesAutoresizingMaskIntoConstraints = false
+        visualContainer.addSubview(thumbnailImageView)
+
         textStack.orientation = .vertical
         textStack.spacing = 2
         textStack.alignment = .leading
         textStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textStack)
 
-        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        titleLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         titleLabel.alignment = .left
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.maximumNumberOfLines = 3
@@ -451,14 +506,27 @@ private final class HistoryCellView: NSTableCellView {
         actionStack.addArrangedSubview(favoriteButton)
         rightContainer.addSubview(actionStack)
 
+        let visualWidth = visualContainer.widthAnchor.constraint(equalToConstant: 0)
+        visualWidthConstraint = visualWidth
+        let textGap = textStack.leadingAnchor.constraint(equalTo: visualContainer.trailingAnchor)
+        textVisualGapConstraint = textGap
+
         NSLayoutConstraint.activate([
-            textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            visualContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            visualContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
+            visualContainer.heightAnchor.constraint(equalToConstant: 42),
+            visualWidth,
+            thumbnailImageView.leadingAnchor.constraint(equalTo: visualContainer.leadingAnchor),
+            thumbnailImageView.trailingAnchor.constraint(equalTo: visualContainer.trailingAnchor),
+            thumbnailImageView.topAnchor.constraint(equalTo: visualContainer.topAnchor),
+            thumbnailImageView.bottomAnchor.constraint(equalTo: visualContainer.bottomAnchor),
+            textGap,
             textStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
             textStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4),
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightContainer.leadingAnchor, constant: -8),
             textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
-            titleLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 42),
+            titleLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 46),
             rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             rightContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
             rightContainer.widthAnchor.constraint(equalToConstant: 66),
@@ -498,12 +566,14 @@ private final class HistoryCellView: NSTableCellView {
     func configure(with item: ClipboardItem, onFavorite: @escaping () -> Void) {
         self.onFavorite = onFavorite
         isFavorite = item.isFavorite
-        titleLabel.stringValue = Self.displayPreview(from: item.previewText)
-        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 90)
-        let typeText = item.contentType == .url ? "链接" : "文本"
+        configureVisual(for: item)
+
+        let typeText = Self.typeText(for: item.contentType)
+        titleLabel.stringValue = Self.titleText(for: item)
+        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 132)
         let source = item.sourceAppName ?? "未知来源"
         let favorite = item.isFavorite ? " · 已收藏" : ""
-        metaLabel.stringValue = "\(typeText) · \(source)\(favorite)"
+        metaLabel.stringValue = Self.metaText(for: item, typeText: typeText, source: source, favorite: favorite)
         timeLabel.stringValue = Self.relativeDate(item.createdAt)
         favoriteButton.state = item.isFavorite ? .on : .off
         favoriteButton.image = NSImage(
@@ -512,6 +582,41 @@ private final class HistoryCellView: NSTableCellView {
         )
         showFavoriteButton(false)
         setAccessibilityLabel("\(typeText)，\(item.previewText)，来源 \(source)，\(Self.relativeDate(item.createdAt))")
+    }
+
+    private func configureVisual(for item: ClipboardItem) {
+        thumbnailImageView.image = nil
+        visualContainer.layer?.backgroundColor = NSColor.clear.cgColor
+
+        switch item.contentType {
+        case .plainText, .url:
+            visualContainer.isHidden = true
+            visualWidthConstraint?.constant = 0
+            textVisualGapConstraint?.constant = 0
+        case .image:
+            visualContainer.isHidden = false
+            visualWidthConstraint?.constant = 42
+            textVisualGapConstraint?.constant = 8
+            if let thumbnailPath = item.thumbnailPath,
+               let thumbnail = NSImage(contentsOfFile: thumbnailPath) {
+                thumbnailImageView.image = thumbnail
+            } else {
+                thumbnailImageView.image = NSImage(systemSymbolName: "photo", accessibilityDescription: "图片")
+            }
+            visualContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.12).cgColor
+        case .file:
+            visualContainer.isHidden = false
+            visualWidthConstraint?.constant = 34
+            textVisualGapConstraint?.constant = 8
+            if let metadata = ClipboardMetadataCodec.decode(ClipboardFileMetadata.self, from: item.metadataJSON),
+               let path = metadata.paths.first {
+                let icon = NSWorkspace.shared.icon(forFile: path)
+                icon.size = NSSize(width: 28, height: 28)
+                thumbnailImageView.image = icon
+            } else {
+                thumbnailImageView.image = NSImage(systemSymbolName: "doc", accessibilityDescription: "文件")
+            }
+        }
     }
 
     @objc private func favoriteClicked() {
@@ -535,6 +640,68 @@ private final class HistoryCellView: NSTableCellView {
             .components(separatedBy: .newlines)
         let preview = lines.prefix(3).joined(separator: "\n")
         return lines.count > 3 && !preview.hasSuffix("...") ? preview + "..." : preview
+    }
+
+    private static func titleText(for item: ClipboardItem) -> String {
+        switch item.contentType {
+        case .plainText, .url, .image:
+            return displayPreview(from: item.previewText)
+        case .file:
+            guard let metadata = ClipboardMetadataCodec.decode(ClipboardFileMetadata.self, from: item.metadataJSON),
+                  let firstPath = metadata.paths.first
+            else {
+                return "文件"
+            }
+            let firstName = URL(fileURLWithPath: firstPath).lastPathComponent
+            return metadata.paths.count == 1 ? firstName : "\(firstName) 等 \(metadata.paths.count) 个文件"
+        }
+    }
+
+    private static func metaText(
+        for item: ClipboardItem,
+        typeText: String,
+        source: String,
+        favorite: String
+    ) -> String {
+        switch item.contentType {
+        case .file:
+            if let metadata = ClipboardMetadataCodec.decode(ClipboardFileMetadata.self, from: item.metadataJSON),
+               let path = metadata.paths.first {
+                return "\(path)\(favorite)"
+            }
+            return "\(typeText) · \(source)\(favorite)"
+        case .image:
+            if let metadata = ClipboardMetadataCodec.decode(ClipboardImageMetadata.self, from: item.metadataJSON) {
+                return "\(typeText) · \(metadata.width) × \(metadata.height) · \(formatBytes(metadata.byteCount))\(favorite)"
+            }
+            return "\(typeText) · \(source)\(favorite)"
+        case .plainText, .url:
+            return "\(typeText) · \(source)\(favorite)"
+        }
+    }
+
+    private static func typeText(for contentType: ClipboardContentType) -> String {
+        switch contentType {
+        case .plainText:
+            return "文本"
+        case .url:
+            return "链接"
+        case .image:
+            return "图片"
+        case .file:
+            return "文件"
+        }
+    }
+
+    private static func formatBytes(_ byteCount: Int) -> String {
+        if byteCount < 1024 {
+            return "\(byteCount) B"
+        }
+        let kilobytes = Double(byteCount) / 1024
+        if kilobytes < 1024 {
+            return String(format: "%.0f KB", kilobytes)
+        }
+        return String(format: "%.1f MB", kilobytes / 1024)
     }
 
     private static func relativeDate(_ date: Date) -> String {
