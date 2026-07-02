@@ -5,6 +5,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     private static let frameStoreName = "history"
     private let store: HistoryStore
     private let settings: AppSettings
+    private let onSettings: () -> Void
     private var items: [ClipboardItem] = []
     private enum FilterMode: Int {
         case all = 0
@@ -14,14 +15,16 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     private let searchField = NSSearchField()
     private let filterControl = NSSegmentedControl(labels: ["全部", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
+    private let settingsButton = NSButton()
     private let tableView = KeyHandlingTableView()
     private let statusLabel = NSTextField(labelWithString: "")
     private var lastDeletedItem: ClipboardItem?
     private var keyEventMonitor: Any?
 
-    init(store: HistoryStore, settings: AppSettings) {
+    init(store: HistoryStore, settings: AppSettings, onSettings: @escaping () -> Void) {
         self.store = store
         self.settings = settings
+        self.onSettings = onSettings
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 500, height: 440),
@@ -76,6 +79,18 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         filterControl.translatesAutoresizingMaskIntoConstraints = false
         titleBar.addSubview(filterControl)
 
+        settingsButton.bezelStyle = .inline
+        settingsButton.isBordered = false
+        settingsButton.imagePosition = .imageOnly
+        settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "设置")
+        settingsButton.toolTip = "设置"
+        settingsButton.target = self
+        settingsButton.action = #selector(openSettings)
+        settingsButton.translatesAutoresizingMaskIntoConstraints = false
+        settingsButton.setContentHuggingPriority(.required, for: .horizontal)
+        settingsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleBar.addSubview(settingsButton)
+
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .tertiaryLabelColor
         statusLabel.alignment = .right
@@ -127,10 +142,14 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             filterControl.centerXAnchor.constraint(equalTo: titleBar.centerXAnchor),
             filterControl.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 2),
             filterControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 152),
-            statusLabel.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -10),
+            settingsButton.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -10),
+            settingsButton.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 2),
+            settingsButton.widthAnchor.constraint(equalToConstant: 24),
+            settingsButton.heightAnchor.constraint(equalToConstant: 24),
+            statusLabel.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -8),
             statusLabel.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 2),
             statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: filterControl.trailingAnchor, constant: 8),
-            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 140),
+            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 120),
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 230)
         ])
     }
@@ -150,7 +169,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     private func updateCompactChrome() {
         guard let width = window?.contentView?.bounds.width else { return }
-        statusLabel.isHidden = width < 420
+        statusLabel.isHidden = width < 450
     }
 
     private func saveWindowFrame() {
@@ -281,6 +300,10 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     @objc private func filterChanged() {
         filterMode = FilterMode(rawValue: filterControl.selectedSegment) ?? .all
         reload()
+    }
+
+    @objc private func openSettings() {
+        onSettings()
     }
 
     @objc private func copySelectedItemAction() {

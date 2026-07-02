@@ -27,8 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        historyWindowController = HistoryWindowController(store: store, settings: settings)
         settingsWindowController = SettingsWindowController(settings: settings, store: store)
+        historyWindowController = HistoryWindowController(store: store, settings: settings) { [weak self] in
+            self?.showSettings()
+        }
         monitor = PasteboardMonitor(store: store, settings: settings)
         monitor.start()
         configureStatusItem()
@@ -39,6 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         DistributedNotificationCenter.default().removeObserver(self)
         singleInstanceCoordinator.release()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showHistory()
+        return true
     }
 
     private func configureStatusItem() {
