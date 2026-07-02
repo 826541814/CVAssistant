@@ -25,7 +25,7 @@ swift run CVAssistant
 
 ## 本机安装包
 
-当前阶段生成未签名、未公证的本机测试包：
+生成未签名、未公证的本机测试包：
 
 ```bash
 swift Scripts/generate_icon.swift
@@ -33,6 +33,21 @@ Scripts/package_app.sh
 ```
 
 构建完成后可直接打开 `dist/CVAssistant.app`，也可以把它拖到 `/Applications`。压缩包会同时输出到 `dist/CVAssistant.zip`。
+
+生成 Developer ID 签名包：
+
+```bash
+Scripts/sign_and_notarize.sh
+```
+
+如果本机已保存 Apple 公证凭据，可同时提交公证并装订 ticket：
+
+```bash
+xcrun notarytool store-credentials CVAssistantNotaryProfile --apple-id <Apple ID> --team-id <Team ID>
+NOTARY_PROFILE=CVAssistantNotaryProfile Scripts/sign_and_notarize.sh
+```
+
+签名包输出到 `dist/CVAssistant-signed.zip`。公证成功后会输出 `dist/CVAssistant-notarized.zip`。
 
 ## 验证
 
