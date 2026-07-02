@@ -178,6 +178,33 @@ public final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    public func restoreItem(_ item: ClipboardItem) throws {
+        try queue.sync {
+            try execute(
+                """
+                INSERT OR REPLACE INTO clipboard_items (
+                  id, content_type, preview_text, full_text, source_app_name,
+                  source_app_bundle_id, content_hash, created_at, use_count,
+                  is_favorite, is_pinned
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    item.id,
+                    item.contentType.rawValue,
+                    item.previewText,
+                    item.fullText,
+                    item.sourceAppName,
+                    item.sourceAppBundleID,
+                    item.contentHash,
+                    item.createdAt.timeIntervalSince1970,
+                    item.useCount,
+                    item.isFavorite ? 1 : 0,
+                    item.isPinned ? 1 : 0
+                ]
+            )
+        }
+    }
+
     public func clearAll() throws {
         try queue.sync {
             try execute("DELETE FROM clipboard_items", [])

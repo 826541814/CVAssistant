@@ -15,6 +15,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     private let filterControl = NSSegmentedControl(labels: ["全部", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
     private let tableView = KeyHandlingTableView()
     private let statusLabel = NSTextField(labelWithString: "")
+    private var lastDeletedItem: ClipboardItem?
     private var keyEventMonitor: Any?
 
     init(store: HistoryStore, settings: AppSettings) {
@@ -97,6 +98,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.onReturn = { [weak self] in self?.copySelectedItem(shouldClose: true) }
         tableView.onCopy = { [weak self] in self?.copySelectedItem(shouldClose: false) }
         tableView.onDelete = { [weak self] in self?.deleteSelectedItem() }
+        tableView.onUndoDelete = { [weak self] in self?.undoDeleteSelectedItem() }
         tableView.onEscape = { [weak self] in self?.window?.orderOut(nil) }
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("item"))
@@ -150,6 +152,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             if self.handleSearchEditingShortcut(event) {
                 return nil
             }
+            if self.handleHistoryShortcut(event) {
+                return nil
+            }
 
             guard self.window?.isKeyWindow == true,
                   !self.isEditingText,
@@ -163,6 +168,29 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             self.copySelectedItem(shouldClose: false)
             return nil
         }
+    }
+
+    private func handleHistoryShortcut(_ event: NSEvent) -> Bool {
+        guard window?.isKeyWindow == true, !isEditingText else {
+            return false
+        }
+
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "z" {
+            undoDeleteSelectedItem()
+            return true
+        }
+
+        guard modifiers.isEmpty || modifiers == .numericPad else {
+            return false
+        }
+
+        if event.keyCode == 51 || event.keyCode == 117 {
+            deleteSelectedItem()
+            return true
+        }
+        return false
     }
 
     private func handleSearchEditingShortcut(_ event: NSEvent) -> Bool {
@@ -257,12 +285,45 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     @objc private func deleteSelectedItem() {
         guard let item = selectedItem else { return }
+        let selectedRow = tableView.selectedRow
         do {
             try store.deleteItem(id: item.id)
+            lastDeletedItem = item
             reload()
+            selectNearestRow(afterDeletingRow: selectedRow)
+            statusLabel.stringValue = "已删除，按 Command+Z 可撤销"
         } catch {
             statusLabel.stringValue = "删除失败"
         }
+    }
+
+    private func undoDeleteSelectedItem() {
+        guard let item = lastDeletedItem else {
+            statusLabel.stringValue = "没有可撤销的删除"
+            return
+        }
+
+        do {
+            try store.restoreItem(item)
+            lastDeletedItem = nil
+            reload()
+            selectItem(id: item.id)
+            statusLabel.stringValue = "已撤销删除"
+        } catch {
+            statusLabel.stringValue = "撤销删除失败"
+        }
+    }
+
+    private func selectNearestRow(afterDeletingRow row: Int) {
+        guard !items.isEmpty else { return }
+        let nextRow = min(max(row, 0), items.count - 1)
+        tableView.selectRowIndexes(IndexSet(integer: nextRow), byExtendingSelection: false)
+    }
+
+    private func selectItem(id: String) {
+        guard let row = items.firstIndex(where: { $0.id == id }) else { return }
+        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        tableView.scrollRowToVisible(row)
     }
 
     private func toggleFavoriteState(itemID: String, currentValue: Bool) {
@@ -489,24 +550,52 @@ private final class KeyHandlingTableView: NSTableView {
     var onReturn: (() -> Void)?
     var onCopy: (() -> Void)?
     var onDelete: (() -> Void)?
+    var onUndoDelete: (() -> Void)?
     var onEscape: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
-           event.charactersIgnoringModifiers?.lowercased() == "c" {
-            onCopy?()
-            return
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers.contains(.command) {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "c":
+                onCopy?()
+                return
+            case "z":
+                onUndoDelete?()
+                return
+            default:
+                break
+            }
         }
 
         switch event.keyCode {
         case 36:
             onReturn?()
-        case 51:
+        case 51, 117:
             onDelete?()
         case 53:
             onEscape?()
         default:
             super.keyDown(with: event)
         }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        let clickedRow = row(at: point)
+        guard clickedRow >= 0 else {
+            return nil
+        }
+
+        selectRowIndexes(IndexSet(integer: clickedRow), byExtendingSelection: false)
+        let menu = NSMenu()
+        let deleteItem = NSMenuItem(title: "删除", action: #selector(deleteFromContextMenu), keyEquivalent: "")
+        deleteItem.target = self
+        menu.addItem(deleteItem)
+        return menu
+    }
+
+    @objc private func deleteFromContextMenu() {
+        onDelete?()
     }
 }

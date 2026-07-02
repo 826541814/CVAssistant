@@ -85,3 +85,23 @@ import Testing
     #expect(try store.count() == 3)
     #expect(items.first?.sourceAppName == "D")
 }
+
+@Test func storeCanRestoreDeletedItem() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = try HistoryStore(path: directory.appendingPathComponent("history.sqlite"))
+
+    let item = try #require(try store.addText("可撤销删除", sourceAppName: "Tests", sourceAppBundleID: "tests", maxItems: 20))
+    try store.setFavorite(id: item.id, isFavorite: true)
+    let favoriteItem = try #require(try store.query(favoritesOnly: true).first)
+
+    try store.deleteItem(id: favoriteItem.id)
+    #expect(try store.count() == 0)
+
+    try store.restoreItem(favoriteItem)
+    let restored = try #require(try store.query().first)
+    #expect(restored.id == favoriteItem.id)
+    #expect(restored.fullText == "可撤销删除")
+    #expect(restored.isFavorite)
+}
