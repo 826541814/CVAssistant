@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindowController: SettingsWindowController!
     private var hotKey: GlobalHotKey?
     private var statusItem: NSStatusItem!
+    private var windowShortcutMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard singleInstanceCoordinator.acquire() else {
@@ -35,11 +36,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.start()
         configureStatusItem()
         configureHotKey()
+        installWindowShortcutMonitor()
         installSingleInstanceActivationObserver()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         DistributedNotificationCenter.default().removeObserver(self)
+        if let windowShortcutMonitor {
+            NSEvent.removeMonitor(windowShortcutMonitor)
+        }
         singleInstanceCoordinator.release()
     }
 
@@ -97,6 +102,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: SingleInstanceCoordinator.activationNotificationName,
             object: nil
         )
+    }
+
+    private func installWindowShortcutMonitor() {
+        windowShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard modifiers == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "w",
+                  let window = NSApp.keyWindow
+            else {
+                return event
+            }
+
+            window.performClose(nil)
+            return nil
+        }
     }
 
     @objc private func reloadHotKey() {
