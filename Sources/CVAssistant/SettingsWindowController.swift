@@ -2,7 +2,8 @@ import AppKit
 import Carbon
 import CVAssistantCore
 
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    private static let frameStoreName = "settings"
     private let settings: AppSettings
     private let store: HistoryStore
     private let maxItemsField = NSTextField()
@@ -15,13 +16,16 @@ final class SettingsWindowController: NSWindowController {
         self.store = store
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 300),
-            styleMask: [.titled, .closable],
+            styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "CVAssistant 设置"
-        window.center()
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 420, height: 260)
+        WindowFrameStore.restore(window, named: Self.frameStoreName)
         super.init(window: window)
+        window.delegate = self
         buildUI()
         refresh()
     }
@@ -33,6 +37,23 @@ final class SettingsWindowController: NSWindowController {
     override func showWindow(_ sender: Any?) {
         refresh()
         super.showWindow(sender)
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        saveWindowFrame()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        saveWindowFrame()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        saveWindowFrame()
+    }
+
+    private func saveWindowFrame() {
+        guard let window else { return }
+        WindowFrameStore.save(window, named: Self.frameStoreName)
     }
 
     private func buildUI() {

@@ -2,6 +2,7 @@ import AppKit
 import CVAssistantCore
 
 final class HistoryWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSWindowDelegate {
+    private static let frameStoreName = "history"
     private let store: HistoryStore
     private let settings: AppSettings
     private var items: [ClipboardItem] = []
@@ -32,8 +33,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 300, height: 320)
-        window.center()
+        WindowFrameStore.restore(window, named: Self.frameStoreName)
         super.init(window: window)
         window.delegate = self
         buildUI()
@@ -135,11 +137,25 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     func windowDidResize(_ notification: Notification) {
         updateCompactChrome()
+        saveWindowFrame()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        saveWindowFrame()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        saveWindowFrame()
     }
 
     private func updateCompactChrome() {
         guard let width = window?.contentView?.bounds.width else { return }
         statusLabel.isHidden = width < 420
+    }
+
+    private func saveWindowFrame() {
+        guard let window else { return }
+        WindowFrameStore.save(window, named: Self.frameStoreName)
     }
 
     func controlTextDidChange(_ obj: Notification) {

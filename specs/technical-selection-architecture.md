@@ -63,6 +63,7 @@
 核心模块：
 
 - AppShell：应用生命周期、菜单栏、设置窗口、全局快捷键。
+- WindowFrameStore：用 UserDefaults 保存窗口 frame，并在屏幕变化导致位置不可见时回退居中。
 - SingleInstanceCoordinator：通过用户级锁文件和分布式通知保证全局单实例，重复启动时唤醒已有实例。
 - ClipboardRecorder：剪贴板轮询、来源 App 识别、类型提取。
 - HistoryService：去重、保留策略、删除、收藏、置顶、隐私排除。
