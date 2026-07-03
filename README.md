@@ -1,6 +1,6 @@
 # CVAssistant
 
-面向中国 Mac 用户的轻量级剪贴板历史工具。当前阶段目标是本机可运行可用，不处理签名、公证、上架和自动更新。
+面向中国 Mac 用户的轻量级剪贴板历史工具。当前阶段目标是本机可运行可用；Developer ID 签名和公证流程已脚本化，上架和自动更新后续处理。
 
 ## 当前可用能力
 
@@ -40,6 +40,8 @@ Scripts/package_app.sh
 Scripts/sign_and_notarize.sh
 ```
 
+未设置公证凭据时，脚本会输出签名后的 `dist/CVAssistant-signed.zip` 和 `dist/CVAssistant-signed.dmg`，并跳过 Apple 公证。
+
 如果本机已保存 Apple 公证凭据，可同时提交公证并装订 ticket：
 
 ```bash
@@ -47,7 +49,7 @@ xcrun notarytool store-credentials CVAssistantNotaryProfile --apple-id <Apple ID
 NOTARY_PROFILE=CVAssistantNotaryProfile Scripts/sign_and_notarize.sh
 ```
 
-签名包输出到 `dist/CVAssistant-signed.zip`。公证成功后会输出 `dist/CVAssistant-notarized.zip`。
+公证流程会先公证 zip 并给 `.app` 贴票，再生成、签名、公证并贴票 DMG。公证成功后会输出 `dist/CVAssistant-notarized.zip` 和 `dist/CVAssistant-notarized.dmg`。
 
 ## 验证
 

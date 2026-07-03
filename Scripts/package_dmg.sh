@@ -9,7 +9,15 @@ DMG_FILE="$DIST_DIR/$APP_NAME.dmg"
 
 cd "$ROOT"
 
-Scripts/package_app.sh
+if [[ "${SKIP_PACKAGE_APP:-0}" != "1" ]]; then
+  Scripts/package_app.sh
+fi
+
+if [[ ! -d "$APP_DIR" ]]; then
+  echo "未找到 App：$APP_DIR"
+  echo "请先运行 Scripts/package_app.sh，或取消 SKIP_PACKAGE_APP。"
+  exit 1
+fi
 
 STAGING_DIR="$(mktemp -d "$DIST_DIR/dmg-staging.XXXXXX")"
 cleanup() {
