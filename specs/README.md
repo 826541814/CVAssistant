@@ -8,6 +8,7 @@
 - [交互与体验设计](./ux-interaction-design.md)：菜单栏、历史窗口、设置页、快捷键、iCloud 同步、隐私提示、空状态和错误状态。
 - [技术选型与架构](./technical-selection-architecture.md)：macOS 原生技术栈、剪贴板监听、存储、搜索、iCloud 同步、全局快捷键、内存预算和发布策略。
 - [实施路线图](./implementation-roadmap.md)：开发里程碑、优先级、测试矩阵、发布检查项和待确认决策。
+- [收藏夹隐私锁 UX 评估](./favorites-privacy-auth-ux.md)：评估收藏内容是否需要 Touch ID/系统密码保护，给出用户场景、伪安全风险和推荐方案。
 
 ## 产品定位
 
