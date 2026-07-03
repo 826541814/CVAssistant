@@ -108,7 +108,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         privacyRow.orientation = .horizontal
         privacyRow.spacing = 10
         privacyRow.alignment = .centerY
-        let excludeButton = NSButton(title: "排除当前前台 App", target: self, action: #selector(excludeFrontmostApp))
+        let excludeButton = NSButton(title: "选择要排除的 App...", target: self, action: #selector(chooseExcludedApp))
         privacyRow.addArrangedSubview(excludeButton)
         privacyRow.addArrangedSubview(excludedLabel)
         root.addArrangedSubview(privacyRow)
@@ -166,16 +166,62 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         statusLabel.stringValue = "快捷键已更新"
     }
 
-    @objc private func excludeFrontmostApp() {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              let bundleID = app.bundleIdentifier
-        else {
-            statusLabel.stringValue = "未找到当前前台 App"
+    @objc private func chooseExcludedApp() {
+        let choices = runningApplicationsForExclusion()
+        guard !choices.isEmpty else {
+            statusLabel.stringValue = "没有可排除的运行中 App"
             return
         }
+
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 26), pullsDown: false)
+        for choice in choices {
+            let item = NSMenuItem(title: "\(choice.name)（\(choice.bundleID)）", action: nil, keyEquivalent: "")
+            item.representedObject = choice.bundleID
+            popup.menu?.addItem(item)
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "选择要排除的 App"
+        alert.informativeText = "被排除 App 中复制的内容不会进入剪贴板历史。"
+        alert.addButton(withTitle: "排除")
+        alert.addButton(withTitle: "取消")
+        alert.accessoryView = popup
+        guard alert.runModal() == .alertFirstButtonReturn,
+              let bundleID = popup.selectedItem?.representedObject as? String
+        else {
+            return
+        }
+
         settings.addExcludedBundleID(bundleID)
         refresh()
-        statusLabel.stringValue = "已排除：\(app.localizedName ?? bundleID)"
+        let name = choices.first { $0.bundleID == bundleID }?.name ?? bundleID
+        statusLabel.stringValue = "已排除：\(name)"
+    }
+
+    private func runningApplicationsForExclusion() -> [RunningApplicationChoice] {
+        let ownBundleID = Bundle.main.bundleIdentifier
+        var seenBundleIDs = Set(settings.excludedBundleIDs)
+        if let ownBundleID {
+            seenBundleIDs.insert(ownBundleID)
+        }
+
+        return NSWorkspace.shared.runningApplications
+            .compactMap { app -> RunningApplicationChoice? in
+                guard let bundleID = app.bundleIdentifier,
+                      !seenBundleIDs.contains(bundleID),
+                      app.activationPolicy == .regular
+                else {
+                    return nil
+                }
+                seenBundleIDs.insert(bundleID)
+                return RunningApplicationChoice(
+                    name: app.localizedName ?? bundleID,
+                    bundleID: bundleID
+                )
+            }
+            .sorted { lhs, rhs in
+                lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
     }
 
     private func shortcutDescription(keyCode: Int, modifiers: Int) -> String {
@@ -229,6 +275,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         Int(kVK_ANSI_Y): "Y",
         Int(kVK_ANSI_Z): "Z"
     ]
+}
+
+private struct RunningApplicationChoice {
+    let name: String
+    let bundleID: String
 }
 
 private final class ShortcutRecorderButton: NSButton {
