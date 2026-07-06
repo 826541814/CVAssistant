@@ -140,3 +140,48 @@ public enum ClipboardNormalizer {
         hash(forResourceIdentifier: "file:\(paths.joined(separator: "\u{1F}"))")
     }
 }
+
+public enum ClipboardLinkExtractor {
+    public static func links(in text: String, limit: Int = 10) -> [URL] {
+        let normalized = ClipboardNormalizer.normalizedText(text)
+        guard !normalized.isEmpty,
+              let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        else {
+            return []
+        }
+
+        let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
+        var links: [URL] = []
+        var seen = Set<String>()
+
+        detector.enumerateMatches(in: normalized, options: [], range: range) { result, _, stop in
+            guard let url = result?.url,
+                  let scheme = url.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme),
+                  url.host != nil
+            else {
+                return
+            }
+
+            let key = url.absoluteString
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            links.append(url)
+            if links.count >= limit {
+                stop.pointee = true
+            }
+        }
+
+        return links
+    }
+
+    public static func summary(for text: String) -> String? {
+        let links = links(in: text)
+        guard let first = links.first else { return nil }
+        let host = first.host ?? first.absoluteString
+        if links.count == 1 {
+            return "含链接：\(host)"
+        }
+        return "含 \(links.count) 个链接：\(host)"
+    }
+}

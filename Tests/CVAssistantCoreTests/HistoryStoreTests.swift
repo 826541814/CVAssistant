@@ -9,6 +9,17 @@ import Testing
     #expect(ClipboardNormalizer.hash(for: text) == ClipboardNormalizer.hash(for: "https://example.com/path"))
 }
 
+@Test func linkExtractorFindsHTTPLinksInsideText() {
+    let text = "请看 https://example.com/a?b=1 和 http://jushuitan.com/path，重复 https://example.com/a?b=1"
+    let links = ClipboardLinkExtractor.links(in: text)
+
+    #expect(links.map(\.absoluteString) == [
+        "https://example.com/a?b=1",
+        "http://jushuitan.com/path"
+    ])
+    #expect(ClipboardLinkExtractor.summary(for: text) == "含 2 个链接：example.com")
+}
+
 @Test func previewUsesAtMostThreeLines() {
     let preview = ClipboardNormalizer.preview(for: "第一行\n第二行\n第三行\n第四行")
     #expect(preview == "第一行\n第二行\n第三行...")

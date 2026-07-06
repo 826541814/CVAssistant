@@ -117,6 +117,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.onDelete = { [weak self] in self?.deleteSelectedItem() }
         tableView.onUndoDelete = { [weak self] in self?.undoDeleteSelectedItem() }
         tableView.onEscape = { [weak self] in self?.window?.orderOut(nil) }
+        tableView.onOpenLink = { [weak self] in self?.openSelectedItemLink() }
+        tableView.onCopyLink = { [weak self] in self?.copySelectedItemLink() }
+        tableView.hasLinkActions = { [weak self] in self?.selectedItemLinks.isEmpty == false }
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("item"))
         column.resizingMask = .autoresizingMask
@@ -353,6 +356,36 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             }
             return wrotePNG
         }
+    }
+
+    private var selectedItemLinks: [URL] {
+        guard let selectedItem else { return [] }
+        switch selectedItem.contentType {
+        case .plainText, .url:
+            return ClipboardLinkExtractor.links(in: selectedItem.fullText)
+        case .image, .file:
+            return []
+        }
+    }
+
+    private func openSelectedItemLink() {
+        guard let url = selectedItemLinks.first else {
+            statusLabel.stringValue = "选中内容没有可打开的链接"
+            return
+        }
+        NSWorkspace.shared.open(url)
+        statusLabel.stringValue = "已打开链接"
+    }
+
+    private func copySelectedItemLink() {
+        let links = selectedItemLinks
+        guard !links.isEmpty else {
+            statusLabel.stringValue = "选中内容没有可复制的链接"
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(links.map(\.absoluteString).joined(separator: "\n"), forType: .string)
+        statusLabel.stringValue = links.count == 1 ? "已复制链接" : "已复制 \(links.count) 个链接"
     }
 
     @objc private func deleteSelectedItem() {
@@ -699,6 +732,9 @@ private final class HistoryCellView: NSTableCellView {
             }
             return "\(typeText) · \(source)\(favorite)"
         case .plainText, .url:
+            if let summary = ClipboardLinkExtractor.summary(for: item.fullText) {
+                return "\(typeText) · \(source) · \(summary)\(favorite)"
+            }
             return "\(typeText) · \(source)\(favorite)"
         }
     }
@@ -758,6 +794,9 @@ private final class KeyHandlingTableView: NSTableView {
     var onDelete: (() -> Void)?
     var onUndoDelete: (() -> Void)?
     var onEscape: (() -> Void)?
+    var onOpenLink: (() -> Void)?
+    var onCopyLink: (() -> Void)?
+    var hasLinkActions: (() -> Bool)?
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -765,6 +804,9 @@ private final class KeyHandlingTableView: NSTableView {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "c":
                 onCopy?()
+                return
+            case "o":
+                onOpenLink?()
                 return
             case "z":
                 onUndoDelete?()
@@ -795,6 +837,16 @@ private final class KeyHandlingTableView: NSTableView {
 
         selectRowIndexes(IndexSet(integer: clickedRow), byExtendingSelection: false)
         let menu = NSMenu()
+        if hasLinkActions?() == true {
+            let openLinkItem = NSMenuItem(title: "打开链接", action: #selector(openLinkFromContextMenu), keyEquivalent: "")
+            openLinkItem.target = self
+            menu.addItem(openLinkItem)
+
+            let copyLinkItem = NSMenuItem(title: "复制链接", action: #selector(copyLinkFromContextMenu), keyEquivalent: "")
+            copyLinkItem.target = self
+            menu.addItem(copyLinkItem)
+            menu.addItem(.separator())
+        }
         let deleteItem = NSMenuItem(title: "删除", action: #selector(deleteFromContextMenu), keyEquivalent: "")
         deleteItem.target = self
         menu.addItem(deleteItem)
@@ -803,5 +855,13 @@ private final class KeyHandlingTableView: NSTableView {
 
     @objc private func deleteFromContextMenu() {
         onDelete?()
+    }
+
+    @objc private func openLinkFromContextMenu() {
+        onOpenLink?()
+    }
+
+    @objc private func copyLinkFromContextMenu() {
+        onCopyLink?()
     }
 }

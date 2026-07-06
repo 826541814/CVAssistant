@@ -6,6 +6,7 @@
 
 - 菜单栏常驻。
 - 后台记录纯文本和 URL 剪贴板内容。
+- 支持识别文本中的链接，右键可打开或复制全部链接。
 - 连续重复内容去重。
 - 本地 SQLite 持久化，重启后保留历史。
 - `Option + Command + V` 呼出历史窗口。
@@ -33,6 +34,8 @@ Scripts/package_app.sh
 ```
 
 构建完成后可直接打开 `dist/CVAssistant.app`，也可以把它拖到 `/Applications`。压缩包会同时输出到 `dist/CVAssistant.zip`。
+
+生成 DMG 时会在安装窗口根目录附带 `使用说明.txt`，说明安装、唤起、复制、粘贴、链接打开和托盘退出。
 
 生成 Developer ID 签名包：
 
