@@ -75,10 +75,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "设置...", action: #selector(showSettings), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "清空历史...", action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
-        let syncItem = NSMenuItem(title: settings.iCloudSyncEnabled ? "iCloud 同步：已开启" : "iCloud 同步：未开启", action: nil, keyEquivalent: "")
-        syncItem.isEnabled = false
-        menu.addItem(syncItem)
-        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q"))
         menu.items.forEach { $0.target = self }
         statusItem.menu = menu

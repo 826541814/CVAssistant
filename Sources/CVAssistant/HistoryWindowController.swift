@@ -373,7 +373,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             }
             let pauseText = settings.isRecordingPaused ? "，记录已暂停" : ""
             let filterText = filterMode == .favorites ? "收藏" : "全部"
-            statusLabel.stringValue = "\(filterText) · \(contentFilterName)：\(items.count) 条记录\(pauseText)，iCloud 同步未开启"
+            statusLabel.stringValue = "\(filterText) · \(contentFilterName)：\(items.count) 条记录\(pauseText)"
         } catch {
             statusLabel.stringValue = "读取历史失败"
         }

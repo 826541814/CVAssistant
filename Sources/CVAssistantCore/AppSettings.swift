@@ -19,11 +19,6 @@ public final class AppSettings: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Keys.isRecordingPaused) }
     }
 
-    public var iCloudSyncEnabled: Bool {
-        get { defaults.bool(forKey: Keys.iCloudSyncEnabled) }
-        set { defaults.set(newValue, forKey: Keys.iCloudSyncEnabled) }
-    }
-
     public var showDockIcon: Bool {
         get { defaults.bool(forKey: Keys.showDockIcon) }
         set { defaults.set(newValue, forKey: Keys.showDockIcon) }
@@ -68,7 +63,6 @@ public final class AppSettings: @unchecked Sendable {
         defaults.register(defaults: [
             Keys.maxHistoryItems: 500,
             Keys.isRecordingPaused: false,
-            Keys.iCloudSyncEnabled: false,
             Keys.showDockIcon: false,
             Keys.hotKeyCode: Self.defaultHotKeyCode,
             Keys.hotKeyModifiers: Self.defaultHotKeyModifiers,
@@ -96,7 +90,6 @@ public final class AppSettings: @unchecked Sendable {
     private enum Keys {
         static let maxHistoryItems = "maxHistoryItems"
         static let isRecordingPaused = "isRecordingPaused"
-        static let iCloudSyncEnabled = "iCloudSyncEnabled"
         static let showDockIcon = "showDockIcon"
         static let hotKeyCode = "hotKeyCode"
         static let hotKeyModifiers = "hotKeyModifiers"
