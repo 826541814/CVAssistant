@@ -11,19 +11,49 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         case all = 0
         case favorites = 1
     }
-    private enum ContentFilterMode: Int {
+    private enum ContentFilterMode: Int, CaseIterable {
         case all = 0
         case text = 1
         case link = 2
         case image = 3
         case file = 4
+
+        var title: String {
+            switch self {
+            case .all:
+                return "全部类型"
+            case .text:
+                return "文本"
+            case .link:
+                return "链接"
+            case .image:
+                return "图片"
+            case .file:
+                return "文件"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .all:
+                return "square.grid.2x2"
+            case .text:
+                return "text.alignleft"
+            case .link:
+                return "link"
+            case .image:
+                return "photo"
+            case .file:
+                return "doc"
+            }
+        }
     }
     private var filterMode: FilterMode = .all
     private var contentFilterMode: ContentFilterMode = .all
 
     private let searchField = NSSearchField()
     private let filterControl = NSSegmentedControl(labels: ["全部", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
-    private let contentFilterControl = NSSegmentedControl(labels: ["全部", "文本", "链接", "图片", "文件"], trackingMode: .selectOne, target: nil, action: nil)
+    private let contentFilterPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let settingsButton = NSButton()
     private let tableView = KeyHandlingTableView()
     private let statusLabel = NSTextField(labelWithString: "")
@@ -82,13 +112,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         filterControl.setWidth(76, forSegment: FilterMode.all.rawValue)
         filterControl.setWidth(76, forSegment: FilterMode.favorites.rawValue)
 
-        contentFilterControl.target = self
-        contentFilterControl.action = #selector(contentFilterChanged)
-        contentFilterControl.selectedSegment = ContentFilterMode.all.rawValue
-        contentFilterControl.controlSize = .small
-        for segment in 0..<contentFilterControl.segmentCount {
-            contentFilterControl.setWidth(50, forSegment: segment)
-        }
+        configureContentFilterPopup()
 
         let titleBar = NSView()
         titleBar.translatesAutoresizingMaskIntoConstraints = false
@@ -147,13 +171,15 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         searchField.controlSize = .small
         searchField.font = .systemFont(ofSize: 12)
         searchField.delegate = self
+        searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let searchContainer = NSStackView()
-        searchContainer.orientation = .vertical
-        searchContainer.spacing = 6
-        searchContainer.alignment = .centerX
+        searchContainer.orientation = .horizontal
+        searchContainer.spacing = 8
+        searchContainer.alignment = .centerY
         searchContainer.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 8, right: 10)
-        searchContainer.addArrangedSubview(contentFilterControl)
         searchContainer.addArrangedSubview(searchField)
+        searchContainer.addArrangedSubview(contentFilterPopup)
         root.addArrangedSubview(searchContainer)
 
         NSLayoutConstraint.activate([
@@ -174,9 +200,30 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: filterControl.trailingAnchor, constant: 8),
             statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 120),
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 210),
-            contentFilterControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 250),
-            searchField.widthAnchor.constraint(equalTo: searchContainer.widthAnchor)
+            contentFilterPopup.widthAnchor.constraint(equalToConstant: 112)
         ])
+    }
+
+    private func configureContentFilterPopup() {
+        contentFilterPopup.removeAllItems()
+        contentFilterPopup.controlSize = .small
+        contentFilterPopup.font = .systemFont(ofSize: 12)
+        contentFilterPopup.target = self
+        contentFilterPopup.action = #selector(contentFilterChanged)
+        contentFilterPopup.setContentHuggingPriority(.required, for: .horizontal)
+        contentFilterPopup.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        for mode in ContentFilterMode.allCases {
+            let item = NSMenuItem(title: mode.title, action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: mode.title)
+            item.tag = mode.rawValue
+            item.representedObject = mode.rawValue
+            contentFilterPopup.menu?.addItem(item)
+        }
+        contentFilterPopup.selectItem(withTag: contentFilterMode.rawValue)
+        if contentFilterPopup.selectedItem == nil {
+            contentFilterPopup.selectItem(at: 0)
+        }
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -338,7 +385,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     @objc private func contentFilterChanged() {
-        contentFilterMode = ContentFilterMode(rawValue: contentFilterControl.selectedSegment) ?? .all
+        contentFilterMode = ContentFilterMode(rawValue: contentFilterPopup.selectedItem?.tag ?? ContentFilterMode.all.rawValue) ?? .all
         reload()
     }
 
@@ -455,18 +502,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     private var contentFilterName: String {
-        switch contentFilterMode {
-        case .all:
-            return "全部类型"
-        case .text:
-            return "文本"
-        case .link:
-            return "链接"
-        case .image:
-            return "图片"
-        case .file:
-            return "文件"
-        }
+        contentFilterMode.title
     }
 
     @objc private func deleteSelectedItem() {
