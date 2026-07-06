@@ -1,11 +1,15 @@
 import AppKit
 import Carbon
 import CVAssistantCore
+import ServiceManagement
+import UniformTypeIdentifiers
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let frameStoreName = "settings"
     private let settings: AppSettings
     private let store: HistoryStore
+    private let onQuit: () -> Void
+    private let loginItemCheckbox = NSButton(checkboxWithTitle: "开机自启动", target: nil, action: nil)
     private let maxItemsField = NSTextField()
     private let shortcutRecorder = ShortcutRecorderButton()
     private let excludedLabel = NSTextField(labelWithString: "")
@@ -14,18 +18,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let excludedScrollView = NSScrollView()
     private let statusLabel = NSTextField(labelWithString: "")
 
-    init(settings: AppSettings, store: HistoryStore) {
+    init(settings: AppSettings, store: HistoryStore, onQuit: @escaping () -> Void = { NSApp.terminate(nil) }) {
         self.settings = settings
         self.store = store
+        self.onQuit = onQuit
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 430),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 480),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "CVAssistant 设置"
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 460, height: 360)
+        window.minSize = NSSize(width: 480, height: 400)
         WindowFrameStore.restore(window, named: Self.frameStoreName)
         super.init(window: window)
         window.delegate = self
@@ -73,6 +78,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         title.font = .systemFont(ofSize: 18, weight: .semibold)
         root.addArrangedSubview(title)
 
+        let appRow = NSStackView()
+        appRow.orientation = .horizontal
+        appRow.spacing = 10
+        appRow.alignment = .centerY
+        loginItemCheckbox.target = self
+        loginItemCheckbox.action = #selector(toggleLoginItem)
+        loginItemCheckbox.allowsMixedState = true
+        appRow.addArrangedSubview(loginItemCheckbox)
+
+        let appRowSpacer = NSView()
+        appRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        appRowSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        appRow.addArrangedSubview(appRowSpacer)
+
+        let quitButton = NSButton(title: "退出程序", target: self, action: #selector(quitApp))
+        quitButton.bezelStyle = .rounded
+        appRow.addArrangedSubview(quitButton)
+        root.addArrangedSubview(appRow)
+
         let row = NSStackView()
         row.orientation = .horizontal
         row.spacing = 10
@@ -90,7 +114,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         row.addArrangedSubview(saveButton)
         root.addArrangedSubview(row)
 
-        let shortcut = NSTextField(labelWithString: "呼出快捷键：Option + Command + V")
+        let shortcut = NSTextField(labelWithString: "默认呼出快捷键：Command + Shift + C")
         shortcut.textColor = .secondaryLabelColor
         root.addArrangedSubview(shortcut)
 
@@ -161,9 +185,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func refresh() {
         maxItemsField.stringValue = "\(settings.maxHistoryItems)"
         shortcutRecorder.title = shortcutDescription(keyCode: settings.hotKeyCode, modifiers: settings.hotKeyModifiers)
+        refreshLoginItemState()
         refreshExcludedList()
         let count = (try? store.count()) ?? 0
         statusLabel.stringValue = "当前本地历史：\(count) 条"
+    }
+
+    private func refreshLoginItemState() {
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            loginItemCheckbox.state = .on
+            loginItemCheckbox.toolTip = "CVAssistant 会在你登录 Mac 后自动启动"
+        case .requiresApproval:
+            loginItemCheckbox.state = .mixed
+            loginItemCheckbox.toolTip = "需要在系统设置中批准 CVAssistant 登录项"
+        default:
+            loginItemCheckbox.state = .off
+            loginItemCheckbox.toolTip = "登录 Mac 后不自动启动 CVAssistant"
+        }
     }
 
     private func refreshExcludedList() {
@@ -224,6 +263,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         statusLabel.stringValue = "已保存，最多保留 \(settings.maxHistoryItems) 条历史"
     }
 
+    @objc private func toggleLoginItem() {
+        let shouldEnable = loginItemCheckbox.state == .on
+        do {
+            if shouldEnable {
+                try SMAppService.mainApp.register()
+                statusLabel.stringValue = "已开启开机自启动"
+            } else {
+                try SMAppService.mainApp.unregister()
+                statusLabel.stringValue = "已关闭开机自启动"
+            }
+            refreshLoginItemState()
+        } catch {
+            refreshLoginItemState()
+            statusLabel.stringValue = "开机自启动设置失败：\(error.localizedDescription)"
+        }
+    }
+
+    @objc private func quitApp() {
+        onQuit()
+    }
+
     @objc private func startShortcutRecording() {
         shortcutRecorder.startRecording()
         window?.makeFirstResponder(shortcutRecorder)
@@ -244,35 +304,48 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func chooseExcludedApp() {
-        let choices = runningApplicationsForExclusion()
-        guard !choices.isEmpty else {
-            statusLabel.stringValue = "没有可排除的运行中 App"
+        let panel = NSOpenPanel()
+        panel.title = "选择要排除的 App"
+        panel.message = "请选择一个或多个 App。被排除 App 中复制的内容不会进入剪贴板历史。"
+        panel.prompt = "排除"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowsOtherFileTypes = false
+        if let appType = UTType(filenameExtension: "app") {
+            panel.allowedContentTypes = [appType]
+        }
+
+        guard panel.runModal() == .OK else {
             return
         }
 
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 26), pullsDown: false)
-        for choice in choices {
-            let item = NSMenuItem(title: "\(choice.name)（\(choice.bundleID)）", action: nil, keyEquivalent: "")
-            item.representedObject = choice.bundleID
-            popup.menu?.addItem(item)
+        let ownBundleID = Bundle.main.bundleIdentifier
+        var addedNames: [String] = []
+        var skippedCount = 0
+        for url in panel.urls {
+            guard let bundle = Bundle(url: url),
+                  let bundleID = bundle.bundleIdentifier,
+                  bundleID != ownBundleID,
+                  !settings.excludedBundleIDs.contains(bundleID)
+            else {
+                skippedCount += 1
+                continue
+            }
+
+            settings.addExcludedBundleID(bundleID)
+            addedNames.append(appName(for: bundle, fallbackURL: url))
         }
 
-        let alert = NSAlert()
-        alert.messageText = "选择要排除的 App"
-        alert.informativeText = "被排除 App 中复制的内容不会进入剪贴板历史。"
-        alert.addButton(withTitle: "排除")
-        alert.addButton(withTitle: "取消")
-        alert.accessoryView = popup
-        guard alert.runModal() == .alertFirstButtonReturn,
-              let bundleID = popup.selectedItem?.representedObject as? String
-        else {
-            return
-        }
-
-        settings.addExcludedBundleID(bundleID)
         refresh()
-        let name = choices.first { $0.bundleID == bundleID }?.name ?? bundleID
-        statusLabel.stringValue = "已排除：\(name)"
+        if addedNames.isEmpty {
+            statusLabel.stringValue = skippedCount > 0 ? "未添加新排除项，所选 App 可能已在列表中" : "未添加排除项"
+        } else if addedNames.count == 1 {
+            statusLabel.stringValue = "已排除：\(addedNames[0])"
+        } else {
+            statusLabel.stringValue = "已排除 \(addedNames.count) 个 App"
+        }
     }
 
     @objc private func removeExcludedApp(_ sender: NSButton) {
@@ -293,30 +366,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return bundleID
     }
 
-    private func runningApplicationsForExclusion() -> [RunningApplicationChoice] {
-        let ownBundleID = Bundle.main.bundleIdentifier
-        var seenBundleIDs = Set(settings.excludedBundleIDs)
-        if let ownBundleID {
-            seenBundleIDs.insert(ownBundleID)
+    private func appName(for bundle: Bundle, fallbackURL: URL) -> String {
+        if let displayName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+           !displayName.isEmpty {
+            return displayName
         }
-
-        return NSWorkspace.shared.runningApplications
-            .compactMap { app -> RunningApplicationChoice? in
-                guard let bundleID = app.bundleIdentifier,
-                      !seenBundleIDs.contains(bundleID),
-                      app.activationPolicy == .regular
-                else {
-                    return nil
-                }
-                seenBundleIDs.insert(bundleID)
-                return RunningApplicationChoice(
-                    name: app.localizedName ?? bundleID,
-                    bundleID: bundleID
-                )
-            }
-            .sorted { lhs, rhs in
-                lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
+        if let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
+           !name.isEmpty {
+            return name
+        }
+        return fallbackURL.deletingPathExtension().lastPathComponent
     }
 
     private func shortcutDescription(keyCode: Int, modifiers: Int) -> String {
@@ -370,11 +429,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         Int(kVK_ANSI_Y): "Y",
         Int(kVK_ANSI_Z): "Z"
     ]
-}
-
-private struct RunningApplicationChoice {
-    let name: String
-    let bundleID: String
 }
 
 private final class ShortcutRecorderButton: NSButton {

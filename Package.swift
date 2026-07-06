@@ -23,7 +23,9 @@ let package = Package(
             dependencies: ["CVAssistantCore"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
-                .linkedFramework("Carbon")
+                .linkedFramework("Carbon"),
+                .linkedFramework("ServiceManagement"),
+                .linkedFramework("UniformTypeIdentifiers")
             ]
         ),
         .testTarget(

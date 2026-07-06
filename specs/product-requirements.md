@@ -338,7 +338,7 @@ interface HistoryStore {
 | ClipboardHistoryItem | syncState | enum | 必填 |
 | Settings | maxHistoryItems | Int | 默认 500，建议范围 20-5000 |
 | Settings | enableICloudSync | Bool | 默认 false |
-| Settings | globalShortcut | String | 建议默认 Option+Command+V |
+| Settings | globalShortcut | String | 建议默认 Command+Shift+C |
 | Settings | excludedBundleIds | [String] | 默认空 |
 
 ## Privacy Requirements（隐私要求）

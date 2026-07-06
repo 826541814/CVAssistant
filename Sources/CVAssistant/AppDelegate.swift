@@ -28,7 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        settingsWindowController = SettingsWindowController(settings: settings, store: store)
+        settingsWindowController = SettingsWindowController(settings: settings, store: store) { [weak self] in
+            self?.quit()
+        }
         historyWindowController = HistoryWindowController(store: store, settings: settings) { [weak self] in
             self?.showSettings()
         }

@@ -6,6 +6,7 @@ public final class AppSettings: @unchecked Sendable {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         registerDefaults()
+        migrateDefaultHotKeyIfNeeded()
     }
 
     public var maxHistoryItems: Int {
@@ -69,11 +70,28 @@ public final class AppSettings: @unchecked Sendable {
             Keys.isRecordingPaused: false,
             Keys.iCloudSyncEnabled: false,
             Keys.showDockIcon: false,
-            Keys.hotKeyCode: 9,
-            Keys.hotKeyModifiers: 2_304,
+            Keys.hotKeyCode: Self.defaultHotKeyCode,
+            Keys.hotKeyModifiers: Self.defaultHotKeyModifiers,
             Keys.excludedBundleIDs: []
         ])
     }
+
+    private func migrateDefaultHotKeyIfNeeded() {
+        guard !defaults.bool(forKey: Keys.didMigrateDefaultHotKeyToCommandShiftC) else {
+            return
+        }
+        if hotKeyCode == Self.oldDefaultHotKeyCode,
+           hotKeyModifiers == Self.oldDefaultHotKeyModifiers {
+            hotKeyCode = Self.defaultHotKeyCode
+            hotKeyModifiers = Self.defaultHotKeyModifiers
+        }
+        defaults.set(true, forKey: Keys.didMigrateDefaultHotKeyToCommandShiftC)
+    }
+
+    private static let defaultHotKeyCode = 8
+    private static let defaultHotKeyModifiers = 768
+    private static let oldDefaultHotKeyCode = 9
+    private static let oldDefaultHotKeyModifiers = 2_304
 
     private enum Keys {
         static let maxHistoryItems = "maxHistoryItems"
@@ -83,6 +101,7 @@ public final class AppSettings: @unchecked Sendable {
         static let hotKeyCode = "hotKeyCode"
         static let hotKeyModifiers = "hotKeyModifiers"
         static let excludedBundleIDs = "excludedBundleIDs"
+        static let didMigrateDefaultHotKeyToCommandShiftC = "didMigrateDefaultHotKeyToCommandShiftC"
     }
 }
 

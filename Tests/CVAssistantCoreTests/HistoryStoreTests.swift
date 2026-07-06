@@ -30,6 +30,36 @@ import Testing
     #expect(AppSettings.clampedHistoryLimit(999_999) == 5_000)
 }
 
+@Test func settingsDefaultHotKeyUsesCommandShiftC() {
+    let suiteName = "CVAssistantTests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let settings = AppSettings(defaults: defaults)
+    #expect(settings.hotKeyCode == 8)
+    #expect(settings.hotKeyModifiers == 768)
+}
+
+@Test func settingsMigratesOnlyOldDefaultHotKey() {
+    let oldSuiteName = "CVAssistantTests-\(UUID().uuidString)"
+    let oldDefaults = UserDefaults(suiteName: oldSuiteName)!
+    defer { oldDefaults.removePersistentDomain(forName: oldSuiteName) }
+    oldDefaults.set(9, forKey: "hotKeyCode")
+    oldDefaults.set(2_304, forKey: "hotKeyModifiers")
+    let migratedSettings = AppSettings(defaults: oldDefaults)
+    #expect(migratedSettings.hotKeyCode == 8)
+    #expect(migratedSettings.hotKeyModifiers == 768)
+
+    let customSuiteName = "CVAssistantTests-\(UUID().uuidString)"
+    let customDefaults = UserDefaults(suiteName: customSuiteName)!
+    defer { customDefaults.removePersistentDomain(forName: customSuiteName) }
+    customDefaults.set(0, forKey: "hotKeyCode")
+    customDefaults.set(1_280, forKey: "hotKeyModifiers")
+    let customSettings = AppSettings(defaults: customDefaults)
+    #expect(customSettings.hotKeyCode == 0)
+    #expect(customSettings.hotKeyModifiers == 1_280)
+}
+
 @Test func storeDeduplicatesConsecutiveItemsAndSearches() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
