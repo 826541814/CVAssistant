@@ -9,10 +9,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let settings: AppSettings
     private let store: HistoryStore
     private let onQuit: () -> Void
-    private let loginItemCheckbox = NSButton(checkboxWithTitle: "开机自启动", target: nil, action: nil)
+    private let loginItemCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let maxItemsField = NSTextField()
     private let shortcutRecorder = ShortcutRecorderButton()
     private let excludedLabel = NSTextField(labelWithString: "")
+    private let historyCountLabel = NSTextField(labelWithString: "")
     private let excludedListStack = NSStackView()
     private let excludedDocumentView = NSView()
     private let excludedScrollView = NSScrollView()
@@ -23,14 +24,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.store = store
         self.onQuit = onQuit
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 480),
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 500),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "CVAssistant 设置"
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 480, height: 400)
+        window.minSize = NSSize(width: 500, height: 420)
         WindowFrameStore.restore(window, named: Self.frameStoreName)
         super.init(window: window)
         window.delegate = self
@@ -69,34 +70,78 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         let root = NSStackView()
         root.orientation = .vertical
-        root.spacing = 14
+        root.spacing = 12
         root.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 18, right: 18)
         root.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(root)
 
-        let title = NSTextField(labelWithString: "通用")
+        let title = NSTextField(labelWithString: "设置")
         title.font = .systemFont(ofSize: 18, weight: .semibold)
         root.addArrangedSubview(title)
 
-        let appRow = NSStackView()
-        appRow.orientation = .horizontal
-        appRow.spacing = 10
-        appRow.alignment = .centerY
+        let tabView = NSTabView()
+        tabView.translatesAutoresizingMaskIntoConstraints = false
+        tabView.addTabViewItem(makeTabItem(identifier: "general", label: "通用", view: makeGeneralTab()))
+        tabView.addTabViewItem(makeTabItem(identifier: "history", label: "历史", view: makeHistoryTab()))
+        tabView.addTabViewItem(makeTabItem(identifier: "shortcut", label: "快捷键", view: makeShortcutTab()))
+        tabView.addTabViewItem(makeTabItem(identifier: "privacy", label: "隐私", view: makePrivacyTab()))
+        tabView.addTabViewItem(makeTabItem(identifier: "sync", label: "同步", view: makeSyncTab()))
+        root.addArrangedSubview(tabView)
+
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.font = .systemFont(ofSize: 12)
+        root.addArrangedSubview(statusLabel)
+
+        NSLayoutConstraint.activate([
+            root.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            root.topAnchor.constraint(equalTo: contentView.topAnchor),
+            root.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            tabView.heightAnchor.constraint(greaterThanOrEqualToConstant: 360)
+        ])
+    }
+
+    private func makeTabItem(identifier: String, label: String, view: NSView) -> NSTabViewItem {
+        let item = NSTabViewItem(identifier: identifier)
+        item.label = label
+        item.view = view
+        return item
+    }
+
+    private func makeGeneralTab() -> NSView {
+        let view = makeTabContainer()
+        let stack = makeTabStack(in: view)
+
+        stack.addArrangedSubview(makeSectionTitle("启动"))
         loginItemCheckbox.target = self
         loginItemCheckbox.action = #selector(toggleLoginItem)
         loginItemCheckbox.allowsMixedState = true
-        appRow.addArrangedSubview(loginItemCheckbox)
+        loginItemCheckbox.setAccessibilityLabel("开机自启动")
+        stack.addArrangedSubview(makeSettingRow(
+            title: "开机自启动",
+            detail: "登录 Mac 后自动启动 CVAssistant，并常驻菜单栏记录剪贴板。",
+            control: loginItemCheckbox
+        ))
 
-        let appRowSpacer = NSView()
-        appRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        appRowSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        appRow.addArrangedSubview(appRowSpacer)
+        stack.addArrangedSubview(makeSeparator())
 
+        stack.addArrangedSubview(makeSectionTitle("应用"))
         let quitButton = NSButton(title: "退出程序", target: self, action: #selector(quitApp))
         quitButton.bezelStyle = .rounded
-        appRow.addArrangedSubview(quitButton)
-        root.addArrangedSubview(appRow)
+        stack.addArrangedSubview(makeSettingRow(
+            title: "退出程序",
+            detail: "停止后台记录并退出菜单栏进程；下次需要从应用程序重新打开。",
+            control: quitButton
+        ))
 
+        return view
+    }
+
+    private func makeHistoryTab() -> NSView {
+        let view = makeTabContainer()
+        let stack = makeTabStack(in: view)
+
+        stack.addArrangedSubview(makeSectionTitle("历史记录"))
         let row = NSStackView()
         row.orientation = .horizontal
         row.spacing = 10
@@ -112,12 +157,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         let saveButton = NSButton(title: "保存", target: self, action: #selector(saveMaxItems))
         row.addArrangedSubview(saveButton)
-        root.addArrangedSubview(row)
+        stack.addArrangedSubview(row)
 
-        let shortcut = NSTextField(labelWithString: "默认呼出快捷键：Command + Shift + C")
-        shortcut.textColor = .secondaryLabelColor
-        root.addArrangedSubview(shortcut)
+        let hint = makeDescription("建议保留 500 条左右。降低上限后，旧的非收藏记录会按保留策略清理。")
+        stack.addArrangedSubview(hint)
 
+        historyCountLabel.textColor = .secondaryLabelColor
+        historyCountLabel.font = .systemFont(ofSize: 12)
+        stack.addArrangedSubview(historyCountLabel)
+
+        return view
+    }
+
+    private func makeShortcutTab() -> NSView {
+        let view = makeTabContainer()
+        let stack = makeTabStack(in: view)
+
+        stack.addArrangedSubview(makeSectionTitle("呼出历史窗口"))
+        let shortcut = makeDescription("默认呼出快捷键：Command + Shift + C")
+        stack.addArrangedSubview(shortcut)
         let shortcutRow = NSStackView()
         shortcutRow.orientation = .horizontal
         shortcutRow.spacing = 10
@@ -129,7 +187,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             self?.saveShortcut(keyCode: keyCode, modifiers: modifiers)
         }
         shortcutRow.addArrangedSubview(shortcutRecorder)
-        root.addArrangedSubview(shortcutRow)
+        stack.addArrangedSubview(shortcutRow)
+
+        return view
+    }
+
+    private func makePrivacyTab() -> NSView {
+        let view = makeTabContainer()
+        let stack = makeTabStack(in: view)
+
+        stack.addArrangedSubview(makeSectionTitle("排除 App"))
+        stack.addArrangedSubview(makeDescription("被排除 App 中复制的内容不会进入剪贴板历史。适合密码管理器、银行、企业内网工具等敏感应用。"))
 
         let privacyRow = NSStackView()
         privacyRow.orientation = .horizontal
@@ -138,7 +206,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let excludeButton = NSButton(title: "选择要排除的 App...", target: self, action: #selector(chooseExcludedApp))
         privacyRow.addArrangedSubview(excludeButton)
         privacyRow.addArrangedSubview(excludedLabel)
-        root.addArrangedSubview(privacyRow)
+        stack.addArrangedSubview(privacyRow)
 
         excludedListStack.orientation = .vertical
         excludedListStack.spacing = 6
@@ -154,25 +222,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         excludedScrollView.autohidesScrollers = true
         excludedScrollView.documentView = excludedDocumentView
         excludedScrollView.translatesAutoresizingMaskIntoConstraints = false
-        root.addArrangedSubview(excludedScrollView)
+        stack.addArrangedSubview(excludedScrollView)
 
-        let sync = NSTextField(labelWithString: "iCloud 同步：未开启。本机可用版本先保留本地历史。")
-        sync.textColor = .secondaryLabelColor
-        root.addArrangedSubview(sync)
+        stack.addArrangedSubview(makeSeparator())
 
-        let privacy = NSTextField(labelWithString: "隐私：日志不会记录剪贴板正文；可从菜单栏暂停记录或清空历史。")
-        privacy.textColor = .secondaryLabelColor
-        privacy.maximumNumberOfLines = 0
-        root.addArrangedSubview(privacy)
+        stack.addArrangedSubview(makeSectionTitle("隐私说明"))
+        stack.addArrangedSubview(makeDescription("日志不会记录剪贴板正文；可从菜单栏暂停记录或清空历史。"))
 
-        root.addArrangedSubview(statusLabel)
+        excludedScrollView.heightAnchor.constraint(equalToConstant: 160).isActive = true
 
         NSLayoutConstraint.activate([
-            root.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            root.topAnchor.constraint(equalTo: contentView.topAnchor),
-            root.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor),
-            excludedScrollView.heightAnchor.constraint(equalToConstant: 120),
             excludedDocumentView.widthAnchor.constraint(equalTo: excludedScrollView.contentView.widthAnchor),
             excludedListStack.leadingAnchor.constraint(equalTo: excludedDocumentView.leadingAnchor, constant: 8),
             excludedListStack.trailingAnchor.constraint(equalTo: excludedDocumentView.trailingAnchor, constant: -8),
@@ -180,6 +239,88 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             excludedListStack.bottomAnchor.constraint(equalTo: excludedDocumentView.bottomAnchor),
             excludedListStack.widthAnchor.constraint(equalTo: excludedDocumentView.widthAnchor, constant: -16)
         ])
+
+        return view
+    }
+
+    private func makeSyncTab() -> NSView {
+        let view = makeTabContainer()
+        let stack = makeTabStack(in: view)
+
+        stack.addArrangedSubview(makeSectionTitle("iCloud 同步"))
+        stack.addArrangedSubview(makeDescription("iCloud 同步：未开启。本机可用版本先保留本地历史。"))
+        stack.addArrangedSubview(makeDescription("后续开启同步前会明确提示剪贴板内容可能包含验证码、客户信息、内部链接和代码片段。"))
+
+        return view
+    }
+
+    private func makeTabContainer() -> NSView {
+        let view = NSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }
+
+    private func makeTabStack(in view: NSView) -> NSStackView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: view.topAnchor),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
+        ])
+
+        return stack
+    }
+
+    private func makeSectionTitle(_ title: String) -> NSTextField {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        return label
+    }
+
+    private func makeDescription(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.textColor = .secondaryLabelColor
+        label.font = .systemFont(ofSize: 12)
+        label.maximumNumberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        return label
+    }
+
+    private func makeSeparator() -> NSBox {
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return separator
+    }
+
+    private func makeSettingRow(title: String, detail: String, control: NSView) -> NSStackView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 12
+        row.alignment = .centerY
+
+        let textStack = NSStackView()
+        textStack.orientation = .vertical
+        textStack.spacing = 3
+        textStack.addArrangedSubview(makeSectionTitle(title))
+        textStack.addArrangedSubview(makeDescription(detail))
+        textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        row.addArrangedSubview(textStack)
+        row.addArrangedSubview(control)
+        return row
     }
 
     private func refresh() {
@@ -188,7 +329,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         refreshLoginItemState()
         refreshExcludedList()
         let count = (try? store.count()) ?? 0
-        statusLabel.stringValue = "当前本地历史：\(count) 条"
+        let countText = "当前本地历史：\(count) 条"
+        historyCountLabel.stringValue = countText
+        statusLabel.stringValue = countText
     }
 
     private func refreshLoginItemState() {
