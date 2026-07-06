@@ -6,7 +6,7 @@ APP_NAME="CVAssistant"
 DIST_DIR="$ROOT/dist"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
 DMG_FILE="$DIST_DIR/$APP_NAME.dmg"
-USER_GUIDE="$ROOT/Docs/CVAssistant-使用说明.txt"
+USER_GUIDE="$ROOT/Docs/CVAssistant-使用说明.html"
 
 cd "$ROOT"
 
@@ -29,7 +29,7 @@ trap cleanup EXIT
 ditto "$APP_DIR" "$STAGING_DIR/$APP_NAME.app"
 ln -s /Applications "$STAGING_DIR/Applications"
 if [[ -f "$USER_GUIDE" ]]; then
-  cp "$USER_GUIDE" "$STAGING_DIR/使用说明.txt"
+  cp "$USER_GUIDE" "$STAGING_DIR/使用说明.html"
 fi
 
 rm -f "$DMG_FILE"

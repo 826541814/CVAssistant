@@ -9,20 +9,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let maxItemsField = NSTextField()
     private let shortcutRecorder = ShortcutRecorderButton()
     private let excludedLabel = NSTextField(labelWithString: "")
+    private let excludedListStack = NSStackView()
+    private let excludedDocumentView = NSView()
+    private let excludedScrollView = NSScrollView()
     private let statusLabel = NSTextField(labelWithString: "")
 
     init(settings: AppSettings, store: HistoryStore) {
         self.settings = settings
         self.store = store
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 300),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 430),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "CVAssistant 设置"
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 420, height: 260)
+        window.minSize = NSSize(width: 460, height: 360)
         WindowFrameStore.restore(window, named: Self.frameStoreName)
         super.init(window: window)
         window.delegate = self
@@ -113,6 +116,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         privacyRow.addArrangedSubview(excludedLabel)
         root.addArrangedSubview(privacyRow)
 
+        excludedListStack.orientation = .vertical
+        excludedListStack.spacing = 6
+        excludedListStack.alignment = .leading
+        excludedListStack.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+        excludedListStack.translatesAutoresizingMaskIntoConstraints = false
+
+        excludedDocumentView.translatesAutoresizingMaskIntoConstraints = false
+        excludedDocumentView.addSubview(excludedListStack)
+
+        excludedScrollView.borderType = .lineBorder
+        excludedScrollView.hasVerticalScroller = true
+        excludedScrollView.autohidesScrollers = true
+        excludedScrollView.documentView = excludedDocumentView
+        excludedScrollView.translatesAutoresizingMaskIntoConstraints = false
+        root.addArrangedSubview(excludedScrollView)
+
         let sync = NSTextField(labelWithString: "iCloud 同步：未开启。本机可用版本先保留本地历史。")
         sync.textColor = .secondaryLabelColor
         root.addArrangedSubview(sync)
@@ -128,16 +147,74 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             root.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             root.topAnchor.constraint(equalTo: contentView.topAnchor),
-            root.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor)
+            root.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor),
+            excludedScrollView.heightAnchor.constraint(equalToConstant: 120),
+            excludedDocumentView.widthAnchor.constraint(equalTo: excludedScrollView.contentView.widthAnchor),
+            excludedListStack.leadingAnchor.constraint(equalTo: excludedDocumentView.leadingAnchor, constant: 8),
+            excludedListStack.trailingAnchor.constraint(equalTo: excludedDocumentView.trailingAnchor, constant: -8),
+            excludedListStack.topAnchor.constraint(equalTo: excludedDocumentView.topAnchor),
+            excludedListStack.bottomAnchor.constraint(equalTo: excludedDocumentView.bottomAnchor),
+            excludedListStack.widthAnchor.constraint(equalTo: excludedDocumentView.widthAnchor, constant: -16)
         ])
     }
 
     private func refresh() {
         maxItemsField.stringValue = "\(settings.maxHistoryItems)"
         shortcutRecorder.title = shortcutDescription(keyCode: settings.hotKeyCode, modifiers: settings.hotKeyModifiers)
-        excludedLabel.stringValue = "已排除 \(settings.excludedBundleIDs.count) 个 App"
+        refreshExcludedList()
         let count = (try? store.count()) ?? 0
         statusLabel.stringValue = "当前本地历史：\(count) 条"
+    }
+
+    private func refreshExcludedList() {
+        let excludedBundleIDs = settings.excludedBundleIDs
+        excludedLabel.stringValue = "已排除 \(excludedBundleIDs.count) 个 App"
+
+        for view in excludedListStack.arrangedSubviews {
+            excludedListStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        guard !excludedBundleIDs.isEmpty else {
+            let emptyLabel = NSTextField(labelWithString: "暂无排除 App")
+            emptyLabel.textColor = .secondaryLabelColor
+            emptyLabel.font = .systemFont(ofSize: 12)
+            excludedListStack.addArrangedSubview(emptyLabel)
+            updateExcludedDocumentSize()
+            return
+        }
+
+        for bundleID in excludedBundleIDs {
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.spacing = 8
+            row.alignment = .centerY
+            row.translatesAutoresizingMaskIntoConstraints = false
+
+            let label = NSTextField(labelWithString: "\(displayName(forBundleID: bundleID))（\(bundleID)）")
+            label.font = .systemFont(ofSize: 12)
+            label.lineBreakMode = .byTruncatingMiddle
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            row.addArrangedSubview(label)
+
+            let removeButton = NSButton(title: "移除", target: self, action: #selector(removeExcludedApp))
+            removeButton.identifier = NSUserInterfaceItemIdentifier(bundleID)
+            removeButton.controlSize = .small
+            removeButton.setContentHuggingPriority(.required, for: .horizontal)
+            removeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+            row.addArrangedSubview(removeButton)
+
+            excludedListStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: excludedListStack.widthAnchor).isActive = true
+        }
+        updateExcludedDocumentSize()
+    }
+
+    private func updateExcludedDocumentSize() {
+        excludedListStack.layoutSubtreeIfNeeded()
+        let width = max(1, excludedScrollView.contentView.bounds.width)
+        let height = max(120, excludedListStack.fittingSize.height + 12)
+        excludedDocumentView.frame = NSRect(x: 0, y: 0, width: width, height: height)
     }
 
     @objc private func saveMaxItems() {
@@ -196,6 +273,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         refresh()
         let name = choices.first { $0.bundleID == bundleID }?.name ?? bundleID
         statusLabel.stringValue = "已排除：\(name)"
+    }
+
+    @objc private func removeExcludedApp(_ sender: NSButton) {
+        guard let bundleID = sender.identifier?.rawValue else { return }
+        let name = displayName(forBundleID: bundleID)
+        settings.removeExcludedBundleID(bundleID)
+        refresh()
+        statusLabel.stringValue = "已取消排除：\(name)"
+    }
+
+    private func displayName(forBundleID bundleID: String) -> String {
+        if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }) {
+            return app.localizedName ?? bundleID
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return url.deletingPathExtension().lastPathComponent
+        }
+        return bundleID
     }
 
     private func runningApplicationsForExclusion() -> [RunningApplicationChoice] {

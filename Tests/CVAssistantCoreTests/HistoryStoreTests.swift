@@ -17,7 +17,6 @@ import Testing
         "https://example.com/a?b=1",
         "http://jushuitan.com/path"
     ])
-    #expect(ClipboardLinkExtractor.summary(for: text) == "含 2 个链接：example.com")
 }
 
 @Test func previewUsesAtMostThreeLines() {

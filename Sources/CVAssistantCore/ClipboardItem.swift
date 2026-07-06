@@ -174,14 +174,4 @@ public enum ClipboardLinkExtractor {
 
         return links
     }
-
-    public static func summary(for text: String) -> String? {
-        let links = links(in: text)
-        guard let first = links.first else { return nil }
-        let host = first.host ?? first.absoluteString
-        if links.count == 1 {
-            return "含链接：\(host)"
-        }
-        return "含 \(links.count) 个链接：\(host)"
-    }
 }

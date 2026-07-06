@@ -11,10 +11,19 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         case all = 0
         case favorites = 1
     }
+    private enum ContentFilterMode: Int {
+        case all = 0
+        case text = 1
+        case link = 2
+        case image = 3
+        case file = 4
+    }
     private var filterMode: FilterMode = .all
+    private var contentFilterMode: ContentFilterMode = .all
 
     private let searchField = NSSearchField()
     private let filterControl = NSSegmentedControl(labels: ["全部", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
+    private let contentFilterControl = NSSegmentedControl(labels: ["全部", "文本", "链接", "图片", "文件"], trackingMode: .selectOne, target: nil, action: nil)
     private let settingsButton = NSButton()
     private let tableView = KeyHandlingTableView()
     private let statusLabel = NSTextField(labelWithString: "")
@@ -72,6 +81,14 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         filterControl.selectedSegment = FilterMode.all.rawValue
         filterControl.setWidth(76, forSegment: FilterMode.all.rawValue)
         filterControl.setWidth(76, forSegment: FilterMode.favorites.rawValue)
+
+        contentFilterControl.target = self
+        contentFilterControl.action = #selector(contentFilterChanged)
+        contentFilterControl.selectedSegment = ContentFilterMode.all.rawValue
+        contentFilterControl.controlSize = .small
+        for segment in 0..<contentFilterControl.segmentCount {
+            contentFilterControl.setWidth(50, forSegment: segment)
+        }
 
         let titleBar = NSView()
         titleBar.translatesAutoresizingMaskIntoConstraints = false
@@ -131,8 +148,11 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         searchField.font = .systemFont(ofSize: 12)
         searchField.delegate = self
         let searchContainer = NSStackView()
-        searchContainer.orientation = .horizontal
-        searchContainer.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 8, right: 10)
+        searchContainer.orientation = .vertical
+        searchContainer.spacing = 6
+        searchContainer.alignment = .centerX
+        searchContainer.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 8, right: 10)
+        searchContainer.addArrangedSubview(contentFilterControl)
         searchContainer.addArrangedSubview(searchField)
         root.addArrangedSubview(searchContainer)
 
@@ -153,7 +173,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             statusLabel.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor, constant: 2),
             statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: filterControl.trailingAnchor, constant: 8),
             statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 120),
-            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 230)
+            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 210),
+            contentFilterControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 250),
+            searchField.widthAnchor.constraint(equalTo: searchContainer.widthAnchor)
         ])
     }
 
@@ -275,26 +297,36 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         let identifier = NSUserInterfaceItemIdentifier("HistoryCell")
         let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView ?? HistoryCellView(identifier: identifier)
         guard let historyCell = cell as? HistoryCellView else { return cell }
-        historyCell.configure(with: item) { [weak self] in
-            self?.toggleFavoriteState(itemID: item.id, currentValue: item.isFavorite)
-        }
+        historyCell.configure(
+            with: item,
+            onFavorite: { [weak self] in
+                self?.toggleFavoriteState(itemID: item.id, currentValue: item.isFavorite)
+            },
+            onOpenLink: { [weak self] in
+                self?.openLinks(in: item)
+            },
+            onCopyLink: { [weak self] in
+                self?.copyLinks(in: item)
+            }
+        )
         return historyCell
     }
 
     private func reload() {
         do {
-            items = try store.query(
+            let queriedItems = try store.query(
                 searchText: searchField.stringValue,
                 favoritesOnly: filterMode == .favorites,
                 limit: settings.maxHistoryItems
             )
+            items = queriedItems.filter(itemMatchesContentFilter)
             tableView.reloadData()
             if !items.isEmpty, tableView.selectedRow < 0 {
                 tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             }
             let pauseText = settings.isRecordingPaused ? "，记录已暂停" : ""
             let filterText = filterMode == .favorites ? "收藏" : "全部"
-            statusLabel.stringValue = "\(filterText)：\(items.count) 条记录\(pauseText)，iCloud 同步未开启"
+            statusLabel.stringValue = "\(filterText) · \(contentFilterName)：\(items.count) 条记录\(pauseText)，iCloud 同步未开启"
         } catch {
             statusLabel.stringValue = "读取历史失败"
         }
@@ -302,6 +334,11 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     @objc private func filterChanged() {
         filterMode = FilterMode(rawValue: filterControl.selectedSegment) ?? .all
+        reload()
+    }
+
+    @objc private func contentFilterChanged() {
+        contentFilterMode = ContentFilterMode(rawValue: contentFilterControl.selectedSegment) ?? .all
         reload()
     }
 
@@ -360,16 +397,21 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     private var selectedItemLinks: [URL] {
         guard let selectedItem else { return [] }
-        switch selectedItem.contentType {
-        case .plainText, .url:
-            return ClipboardLinkExtractor.links(in: selectedItem.fullText)
-        case .image, .file:
-            return []
-        }
+        return links(in: selectedItem)
     }
 
     private func openSelectedItemLink() {
-        guard let url = selectedItemLinks.first else {
+        guard let selectedItem else { return }
+        openLinks(in: selectedItem)
+    }
+
+    private func copySelectedItemLink() {
+        guard let selectedItem else { return }
+        copyLinks(in: selectedItem)
+    }
+
+    private func openLinks(in item: ClipboardItem) {
+        guard let url = links(in: item).first else {
             statusLabel.stringValue = "选中内容没有可打开的链接"
             return
         }
@@ -377,8 +419,8 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         statusLabel.stringValue = "已打开链接"
     }
 
-    private func copySelectedItemLink() {
-        let links = selectedItemLinks
+    private func copyLinks(in item: ClipboardItem) {
+        let links = links(in: item)
         guard !links.isEmpty else {
             statusLabel.stringValue = "选中内容没有可复制的链接"
             return
@@ -386,6 +428,45 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(links.map(\.absoluteString).joined(separator: "\n"), forType: .string)
         statusLabel.stringValue = links.count == 1 ? "已复制链接" : "已复制 \(links.count) 个链接"
+    }
+
+    private func links(in item: ClipboardItem) -> [URL] {
+        switch item.contentType {
+        case .plainText, .url:
+            return ClipboardLinkExtractor.links(in: item.fullText)
+        case .image, .file:
+            return []
+        }
+    }
+
+    private func itemMatchesContentFilter(_ item: ClipboardItem) -> Bool {
+        switch contentFilterMode {
+        case .all:
+            return true
+        case .text:
+            return item.contentType == .plainText && links(in: item).isEmpty
+        case .link:
+            return item.contentType == .url || !links(in: item).isEmpty
+        case .image:
+            return item.contentType == .image
+        case .file:
+            return item.contentType == .file
+        }
+    }
+
+    private var contentFilterName: String {
+        switch contentFilterMode {
+        case .all:
+            return "全部类型"
+        case .text:
+            return "文本"
+        case .link:
+            return "链接"
+        case .image:
+            return "图片"
+        case .file:
+            return "文件"
+        }
     }
 
     @objc private func deleteSelectedItem() {
@@ -475,17 +556,23 @@ private final class HistoryCellView: NSTableCellView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "")
+    private let copyLinkButton = NSButton()
+    private let openLinkButton = NSButton()
     private let favoriteButton = NSButton()
     private let visualContainer = NSView()
     private let thumbnailImageView = NSImageView()
     private let textStack = NSStackView()
     private let rightContainer = NSView()
     private let actionStack = NSStackView()
+    private let actionButtonRow = NSStackView()
     private var visualWidthConstraint: NSLayoutConstraint?
     private var textVisualGapConstraint: NSLayoutConstraint?
     private var trackingAreaRef: NSTrackingArea?
     private var onFavorite: (() -> Void)?
+    private var onOpenLink: (() -> Void)?
+    private var onCopyLink: (() -> Void)?
     private var isFavorite = false
+    private var hasLinks = false
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -539,15 +626,9 @@ private final class HistoryCellView: NSTableCellView {
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        favoriteButton.bezelStyle = .inline
-        favoriteButton.isBordered = false
-        favoriteButton.imagePosition = .imageOnly
-        favoriteButton.target = self
-        favoriteButton.action = #selector(favoriteClicked)
-        favoriteButton.alphaValue = 0
-        favoriteButton.isHidden = true
-        favoriteButton.setContentHuggingPriority(.required, for: .horizontal)
-        favoriteButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        configureActionButton(copyLinkButton, symbolName: "link", accessibilityDescription: "提取 URL", tooltip: "提取 URL", action: #selector(copyLinkClicked))
+        configureActionButton(openLinkButton, symbolName: "arrow.up.right.square", accessibilityDescription: "打开 URL", tooltip: "打开 URL", action: #selector(openLinkClicked))
+        configureActionButton(favoriteButton, symbolName: "star", accessibilityDescription: "收藏", tooltip: "收藏", action: #selector(favoriteClicked))
 
         rightContainer.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rightContainer)
@@ -559,7 +640,15 @@ private final class HistoryCellView: NSTableCellView {
         actionStack.alignment = .trailing
         actionStack.translatesAutoresizingMaskIntoConstraints = false
         actionStack.addArrangedSubview(timeLabel)
-        actionStack.addArrangedSubview(favoriteButton)
+
+        actionButtonRow.orientation = .horizontal
+        actionButtonRow.spacing = 3
+        actionButtonRow.alignment = .centerY
+        actionButtonRow.translatesAutoresizingMaskIntoConstraints = false
+        actionButtonRow.addArrangedSubview(copyLinkButton)
+        actionButtonRow.addArrangedSubview(openLinkButton)
+        actionButtonRow.addArrangedSubview(favoriteButton)
+        actionStack.addArrangedSubview(actionButtonRow)
         rightContainer.addSubview(actionStack)
 
         let visualWidth = visualContainer.widthAnchor.constraint(equalToConstant: 0)
@@ -585,15 +674,39 @@ private final class HistoryCellView: NSTableCellView {
             titleLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 46),
             rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             rightContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-            rightContainer.widthAnchor.constraint(equalToConstant: 66),
-            rightContainer.heightAnchor.constraint(equalToConstant: 40),
+            rightContainer.widthAnchor.constraint(equalToConstant: 72),
+            rightContainer.heightAnchor.constraint(equalToConstant: 42),
             actionStack.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
             actionStack.topAnchor.constraint(equalTo: rightContainer.topAnchor),
             actionStack.bottomAnchor.constraint(lessThanOrEqualTo: rightContainer.bottomAnchor),
             timeLabel.widthAnchor.constraint(equalTo: rightContainer.widthAnchor),
+            copyLinkButton.widthAnchor.constraint(equalToConstant: 18),
+            copyLinkButton.heightAnchor.constraint(equalToConstant: 18),
+            openLinkButton.widthAnchor.constraint(equalToConstant: 18),
+            openLinkButton.heightAnchor.constraint(equalToConstant: 18),
             favoriteButton.widthAnchor.constraint(equalToConstant: 18),
             favoriteButton.heightAnchor.constraint(equalToConstant: 18)
         ])
+    }
+
+    private func configureActionButton(
+        _ button: NSButton,
+        symbolName: String,
+        accessibilityDescription: String,
+        tooltip: String,
+        action: Selector
+    ) {
+        button.bezelStyle = .inline
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibilityDescription)
+        button.toolTip = tooltip
+        button.target = self
+        button.action = action
+        button.alphaValue = 0
+        button.isHidden = true
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
     override func updateTrackingAreas() {
@@ -612,16 +725,24 @@ private final class HistoryCellView: NSTableCellView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        showFavoriteButton(true)
+        showActionButtons(true)
     }
 
     override func mouseExited(with event: NSEvent) {
-        showFavoriteButton(false)
+        showActionButtons(false)
     }
 
-    func configure(with item: ClipboardItem, onFavorite: @escaping () -> Void) {
+    func configure(
+        with item: ClipboardItem,
+        onFavorite: @escaping () -> Void,
+        onOpenLink: @escaping () -> Void,
+        onCopyLink: @escaping () -> Void
+    ) {
         self.onFavorite = onFavorite
+        self.onOpenLink = onOpenLink
+        self.onCopyLink = onCopyLink
         isFavorite = item.isFavorite
+        hasLinks = Self.hasLinks(in: item)
         configureVisual(for: item)
 
         let typeText = Self.typeText(for: item.contentType)
@@ -629,14 +750,15 @@ private final class HistoryCellView: NSTableCellView {
         titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 132)
         let source = item.sourceAppName ?? "未知来源"
         let favorite = item.isFavorite ? " · 已收藏" : ""
-        metaLabel.stringValue = Self.metaText(for: item, typeText: typeText, source: source, favorite: favorite)
+        metaLabel.stringValue = Self.metaText(for: item, source: source, favorite: favorite)
         timeLabel.stringValue = Self.relativeDate(item.createdAt)
         favoriteButton.state = item.isFavorite ? .on : .off
         favoriteButton.image = NSImage(
             systemSymbolName: item.isFavorite ? "star.fill" : "star",
             accessibilityDescription: item.isFavorite ? "取消收藏" : "收藏"
         )
-        showFavoriteButton(false)
+        favoriteButton.toolTip = item.isFavorite ? "取消收藏" : "收藏"
+        showActionButtons(false)
         setAccessibilityLabel("\(typeText)，\(item.previewText)，来源 \(source)，\(Self.relativeDate(item.createdAt))")
     }
 
@@ -679,8 +801,22 @@ private final class HistoryCellView: NSTableCellView {
         onFavorite?()
     }
 
-    private func showFavoriteButton(_ show: Bool) {
+    @objc private func openLinkClicked() {
+        onOpenLink?()
+    }
+
+    @objc private func copyLinkClicked() {
+        onCopyLink?()
+    }
+
+    private func showActionButtons(_ show: Bool) {
+        actionButtonRow.isHidden = !show
+        let showLinkButtons = show && hasLinks
+        copyLinkButton.isHidden = !showLinkButtons
+        openLinkButton.isHidden = !showLinkButtons
         favoriteButton.isHidden = !show
+        copyLinkButton.alphaValue = showLinkButtons ? 1 : 0
+        openLinkButton.alphaValue = showLinkButtons ? 1 : 0
         favoriteButton.alphaValue = show ? 1 : 0
         timeLabel.alphaValue = 1
     }
@@ -715,7 +851,6 @@ private final class HistoryCellView: NSTableCellView {
 
     private static func metaText(
         for item: ClipboardItem,
-        typeText: String,
         source: String,
         favorite: String
     ) -> String {
@@ -725,17 +860,23 @@ private final class HistoryCellView: NSTableCellView {
                let path = metadata.paths.first {
                 return "\(path)\(favorite)"
             }
-            return "\(typeText) · \(source)\(favorite)"
+            return "\(source)\(favorite)"
         case .image:
             if let metadata = ClipboardMetadataCodec.decode(ClipboardImageMetadata.self, from: item.metadataJSON) {
-                return "\(typeText) · \(metadata.width) × \(metadata.height) · \(formatBytes(metadata.byteCount))\(favorite)"
+                return "\(metadata.width) × \(metadata.height) · \(formatBytes(metadata.byteCount))\(favorite)"
             }
-            return "\(typeText) · \(source)\(favorite)"
+            return "\(source)\(favorite)"
         case .plainText, .url:
-            if let summary = ClipboardLinkExtractor.summary(for: item.fullText) {
-                return "\(typeText) · \(source) · \(summary)\(favorite)"
-            }
-            return "\(typeText) · \(source)\(favorite)"
+            return "\(source)\(favorite)"
+        }
+    }
+
+    private static func hasLinks(in item: ClipboardItem) -> Bool {
+        switch item.contentType {
+        case .plainText, .url:
+            return !ClipboardLinkExtractor.links(in: item.fullText).isEmpty
+        case .image, .file:
+            return false
         }
     }
 

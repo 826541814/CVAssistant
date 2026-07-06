@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CVAssistant 使用说明</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: Canvas;
+      --fg: CanvasText;
+      --muted: color-mix(in srgb, CanvasText 62%, transparent);
+      --line: color-mix(in srgb, CanvasText 18%, transparent);
+      --accent: #0a84ff;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 28px 32px 40px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      line-height: 1.25;
+    }
+    h2 {
+      margin: 28px 0 10px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+      font-size: 17px;
+    }
+    p {
+      margin: 8px 0;
+    }
+    ul, ol {
+      margin: 8px 0 0 22px;
+      padding: 0;
+    }
+    li {
+      margin: 4px 0;
+    }
+    kbd {
+      display: inline-block;
+      min-width: 1.5em;
+      padding: 1px 6px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: color-mix(in srgb, CanvasText 6%, transparent);
+      font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-align: center;
+    }
+    .lead {
+      color: var(--muted);
+      font-size: 15px;
+    }
+    .note {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-left: 3px solid var(--accent);
+      background: color-mix(in srgb, var(--accent) 8%, transparent);
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>CVAssistant 使用说明</h1>
+  <p class="lead">CVAssistant 是一个常驻菜单栏的 Mac 剪贴板历史工具，用来找回、搜索并再次复制你最近复制过的内容。</p>
+
+  <h2>安装</h2>
+  <ol>
+    <li>打开 <strong>CVAssistant.dmg</strong>。</li>
+    <li>把 <strong>CVAssistant</strong> 拖到 <strong>Applications</strong> 文件夹。</li>
+    <li>从“应用程序”里打开 CVAssistant。启动后它主要显示在屏幕右上角菜单栏。</li>
+  </ol>
+
+  <h2>打开主界面</h2>
+  <p>默认快捷键是 <kbd>Option</kbd> + <kbd>Command</kbd> + <kbd>V</kbd>。</p>
+  <p>也可以点击菜单栏里的 CVAssistant 图标，然后选择“显示剪贴板历史”。如果应用已经在后台运行，再次从“应用程序”里打开 CVAssistant，会直接显示主界面。</p>
+
+  <h2>复制和记录</h2>
+  <p>CVAssistant 会在后台记录你复制过的文本、链接、图片和文件。连续复制相同内容时不会重复保存；如果之前复制过同一条内容，再次复制会把原记录移动到顶部。</p>
+
+  <h2>搜索和筛选</h2>
+  <p>打开主界面后，底部搜索框会自动聚焦。你可以直接输入关键词搜索，也可以在搜索框上方快速筛选全部、文本、链接、图片或文件。</p>
+  <p>顶部“全部 / 收藏”用于切换普通历史和收藏内容。</p>
+
+  <h2>再次复制历史内容</h2>
+  <ul>
+    <li>选中一条记录后按 <kbd>Enter</kbd>：复制该条内容，并关闭窗口。</li>
+    <li>选中一条记录后按 <kbd>Command</kbd> + <kbd>C</kbd>：复制该条内容，不关闭窗口。</li>
+    <li>双击一条记录：复制该条内容。</li>
+  </ul>
+  <p>复制后，到目标 App 中按 <kbd>Command</kbd> + <kbd>V</kbd> 粘贴。</p>
+
+  <h2>打开或提取 URL</h2>
+  <p>如果文本中包含 http/https 链接，把鼠标移到该记录上，右侧会出现“提取 URL”和“打开 URL”按钮。</p>
+  <ul>
+    <li>“打开 URL”：打开第一个链接。</li>
+    <li>“提取 URL”：把该记录里的全部链接按一行一个复制到剪贴板。</li>
+    <li><kbd>Command</kbd> + <kbd>O</kbd>：打开选中记录中的第一个链接。</li>
+    <li>右键记录也可以选择“打开链接”或“复制链接”。</li>
+  </ul>
+
+  <h2>收藏和删除</h2>
+  <p>鼠标移到记录上，右侧会显示收藏按钮。收藏后可以在顶部“收藏”里快速查看。</p>
+  <ul>
+    <li>按 <kbd>Delete</kbd>：删除选中的记录。</li>
+    <li>按 <kbd>Command</kbd> + <kbd>Z</kbd>：撤销最近一次删除。</li>
+    <li>右键记录，选择“删除”：删除该条记录。</li>
+  </ul>
+
+  <h2>暂停记录和排除 App</h2>
+  <p>点击菜单栏 CVAssistant 图标，可以选择“暂停记录”或“恢复记录”。暂停后，新的剪贴板变化不会被保存。</p>
+  <p>在设置里可以从运行中的 App 列表选择要排除的 App，也可以在排除列表中移除已有排除项。被排除 App 中复制的内容不会进入剪贴板历史。</p>
+
+  <h2>设置和退出</h2>
+  <p>主界面右上角的齿轮按钮可以打开设置，当前可设置最大历史条数、呼出快捷键和排除 App。</p>
+  <p>点击菜单栏 CVAssistant 图标，选择“退出”即可退出应用。关闭历史窗口不会退出应用，应用仍会在后台继续记录剪贴板。</p>
+
+  <h2>隐私提示</h2>
+  <div class="note">
+    剪贴板可能包含验证码、客户信息、内部链接、代码片段、Token 或图片文件。建议对密码管理器、银行、企业内网工具等敏感 App 使用“排除 App”，不需要记录时使用“暂停记录”，需要清理时使用菜单栏里的“清空历史”。
+  </div>
+</main>
+</body>
+</html>
