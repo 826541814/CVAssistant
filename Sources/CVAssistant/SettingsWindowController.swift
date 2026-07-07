@@ -12,6 +12,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let onQuit: () -> Void
 
     private let loginItemCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let loginItemStatusLabel = NSTextField(labelWithString: "")
     private let maxItemsField = NSTextField()
     private let shortcutRecorder = ShortcutRecorderButton()
     private let excludedLabel = NSTextField(labelWithString: "")
@@ -209,7 +210,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private func makePaneStack() -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
-        stack.alignment = .leading
+        stack.alignment = .width
         stack.spacing = 14
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -222,13 +223,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         stack.addArrangedSubview(makeSectionTitle("启动"))
         loginItemCheckbox.target = self
         loginItemCheckbox.action = #selector(toggleLoginItem)
-        loginItemCheckbox.allowsMixedState = true
+        loginItemCheckbox.allowsMixedState = false
         loginItemCheckbox.setAccessibilityLabel("开机自启动")
+        loginItemStatusLabel.font = .systemFont(ofSize: 12)
+        loginItemStatusLabel.textColor = .secondaryLabelColor
         stack.addArrangedSubview(makeSettingRow(
             title: "开机自启动",
             detail: "登录 Mac 后自动启动 CVAssistant，并常驻菜单栏记录剪贴板。",
             control: loginItemCheckbox
         ))
+        stack.addArrangedSubview(loginItemStatusLabel)
 
         stack.addArrangedSubview(makeSeparator())
         stack.addArrangedSubview(makeSectionTitle("应用"))
@@ -385,6 +389,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         row.orientation = .horizontal
         row.spacing = 12
         row.alignment = .centerY
+        row.distribution = .fill
+        row.translatesAutoresizingMaskIntoConstraints = false
 
         let textStack = NSStackView()
         textStack.orientation = .vertical
@@ -418,12 +424,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         case .enabled:
             loginItemCheckbox.state = .on
             loginItemCheckbox.toolTip = "CVAssistant 会在你登录 Mac 后自动启动"
+            loginItemStatusLabel.stringValue = "已开启。下次登录 Mac 后会自动启动。"
+            loginItemStatusLabel.textColor = .secondaryLabelColor
         case .requiresApproval:
-            loginItemCheckbox.state = .mixed
+            loginItemCheckbox.state = .off
             loginItemCheckbox.toolTip = "需要在系统设置中批准 CVAssistant 登录项"
+            loginItemStatusLabel.stringValue = "需要在系统设置 > 通用 > 登录项中允许 CVAssistant。"
+            loginItemStatusLabel.textColor = .systemOrange
         default:
             loginItemCheckbox.state = .off
             loginItemCheckbox.toolTip = "登录 Mac 后不自动启动 CVAssistant"
+            loginItemStatusLabel.stringValue = "未开启。"
+            loginItemStatusLabel.textColor = .secondaryLabelColor
         }
     }
 
@@ -490,14 +502,39 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let shouldEnable = loginItemCheckbox.state == .on
         do {
             if shouldEnable {
-                try SMAppService.mainApp.register()
+                if SMAppService.mainApp.status == .requiresApproval {
+                    showLoginItemRequiresApproval()
+                } else if SMAppService.mainApp.status != .enabled {
+                    try SMAppService.mainApp.register()
+                }
             } else {
-                try SMAppService.mainApp.unregister()
+                if SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval {
+                    try SMAppService.mainApp.unregister()
+                }
             }
             refreshLoginItemState()
         } catch {
             refreshLoginItemState()
+            showLoginItemError(error, enabling: shouldEnable)
         }
+    }
+
+    private func showLoginItemRequiresApproval() {
+        let alert = NSAlert()
+        alert.messageText = "需要批准开机自启动"
+        alert.informativeText = "请打开系统设置 > 通用 > 登录项，在“允许在后台”或登录项列表中允许 CVAssistant。"
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "知道了")
+        alert.runModal()
+    }
+
+    private func showLoginItemError(_ error: Error, enabling: Bool) {
+        let alert = NSAlert()
+        alert.messageText = enabling ? "开机自启动开启失败" : "开机自启动关闭失败"
+        alert.informativeText = "\(error.localizedDescription)\n\n如果应用还没有拖到“应用程序”文件夹，请先完成安装后再开启。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "知道了")
+        alert.runModal()
     }
 
     @objc private func quitApp() {
