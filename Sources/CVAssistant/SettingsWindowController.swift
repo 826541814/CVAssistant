@@ -384,27 +384,34 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         return separator
     }
 
-    private func makeSettingRow(title: String, detail: String, control: NSView) -> NSStackView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.spacing = 12
-        row.alignment = .centerY
-        row.distribution = .fill
+    private func makeSettingRow(title: String, detail: String, control: NSView) -> NSView {
+        let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
 
-        let textStack = NSStackView()
-        textStack.orientation = .vertical
-        textStack.spacing = 3
-        textStack.addArrangedSubview(makeSectionTitle(title))
-        textStack.addArrangedSubview(makeDescription(detail))
-        textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let titleLabel = makeSectionTitle(title)
+        let detailLabel = makeDescription(detail)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        detailLabel.translatesAutoresizingMaskIntoConstraints = false
+        control.translatesAutoresizingMaskIntoConstraints = false
 
-        control.setContentHuggingPriority(.required, for: .horizontal)
-        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        row.addSubview(titleLabel)
+        row.addSubview(detailLabel)
+        row.addSubview(control)
 
-        row.addArrangedSubview(textStack)
-        row.addArrangedSubview(control)
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: row.topAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -12),
+
+            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 3),
+            detailLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            detailLabel.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -12),
+            detailLabel.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+
+            control.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            control.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+        ])
+
         return row
     }
 
