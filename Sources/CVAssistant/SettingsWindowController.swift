@@ -8,6 +8,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private static let frameStoreName = "settings"
     private let settings: AppSettings
     private let store: HistoryStore
+    private let onCheckUpdates: () -> Void
     private let onQuit: () -> Void
 
     private let loginItemCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -35,9 +36,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         Section(title: "隐私", icon: "lock.shield"),
     ]
 
-    init(settings: AppSettings, store: HistoryStore, onQuit: @escaping () -> Void = { NSApp.terminate(nil) }) {
+    init(
+        settings: AppSettings,
+        store: HistoryStore,
+        onCheckUpdates: @escaping () -> Void = {},
+        onQuit: @escaping () -> Void = { NSApp.terminate(nil) }
+    ) {
         self.settings = settings
         self.store = store
+        self.onCheckUpdates = onCheckUpdates
         self.onQuit = onQuit
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),
@@ -225,6 +232,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
         stack.addArrangedSubview(makeSeparator())
         stack.addArrangedSubview(makeSectionTitle("应用"))
+
+        let updateButton = NSButton(title: "检查更新", target: self, action: #selector(checkForUpdates))
+        updateButton.bezelStyle = .rounded
+        stack.addArrangedSubview(makeSettingRow(
+            title: "版本与更新",
+            detail: "\(AppVersion.displayText)。手动检查 GitHub Release 是否有新版。",
+            control: updateButton
+        ))
 
         let quitButton = NSButton(title: "退出程序", target: self, action: #selector(quitApp))
         quitButton.bezelStyle = .rounded
@@ -487,6 +502,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func quitApp() {
         onQuit()
+    }
+
+    @objc private func checkForUpdates() {
+        onCheckUpdates()
     }
 
     @objc private func startShortcutRecording() {

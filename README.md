@@ -1,72 +1,52 @@
 # CVAssistant
 
-面向中国 Mac 用户的轻量级剪贴板历史工具。当前阶段目标是本机可运行可用；Developer ID 签名和公证流程已脚本化，上架和自动更新后续处理。
+CVAssistant 是一款面向中文 Mac 用户的轻量级剪贴板历史工具。它常驻菜单栏，自动记录最近复制过的文本、链接、图片和文件，方便快速搜索、找回并再次复制。
 
-## 当前可用能力
+## 主要功能
 
-- 菜单栏常驻。
-- 后台记录纯文本和 URL 剪贴板内容。
-- 支持识别文本中的链接，右键可打开或复制全部链接。
-- 连续重复内容去重。
-- 本地 SQLite 持久化，重启后保留历史。
-- `Option + Command + V` 呼出历史窗口。
-- 历史窗口支持搜索、方向键选择、Enter 复制回剪贴板、Delete 删除、Escape 关闭。
-- 支持单条删除、清空全部历史。
-- 设置页支持最大历史条数、自定义呼出快捷键、从运行中 App 选择排除。
-- 菜单栏支持暂停/恢复记录。
-- iCloud 同步先保留为关闭状态，后续里程碑再实现。
+- 菜单栏常驻，后台记录剪贴板变化。
+- 默认使用 `Command + Shift + C` 呼出历史窗口。
+- 支持文本、链接、图片和文件记录。
+- 支持搜索、全部/收藏切换和内容类型筛选。
+- 支持识别文本中的链接，并快速打开或提取 URL。
+- 支持收藏、单条删除、右键删除和撤销删除。
+- 支持设置最大历史条数。
+- 支持排除指定 App，避免记录敏感应用中的剪贴板内容。
+- 支持暂停/恢复记录、开机自启动和菜单栏退出。
+- 支持显示当前版本并手动检查更新。
 
-## 运行
+## 安装
 
-```bash
-swift run CVAssistant
-```
+1. 在 GitHub Releases 下载最新的 `CVAssistant.dmg`。
+2. 打开 DMG，把 CVAssistant 拖到 Applications 文件夹。
+3. 从“应用程序”中打开 CVAssistant。
+4. 启动后，CVAssistant 会显示在屏幕右上角菜单栏。
 
-首次运行后应用会出现在 macOS 菜单栏。按 `Option + Command + V` 可呼出历史窗口。
+DMG 中附带 `使用说明.html`，首次使用前可以先打开查看。
 
-## 本机安装包
+## 基本使用
 
-生成未签名、未公证的本机测试包：
+- 打开历史：按 `Command + Shift + C`，或点击菜单栏图标后选择“显示剪贴板历史”。
+- 搜索内容：打开主界面后，直接在底部搜索框输入关键词。
+- 筛选类型：在搜索框右侧选择全部、文本、链接、图片或文件。
+- 再次复制：选中历史项后按 `Enter` 或 `Command + C`。
+- 收藏记录：鼠标悬停到记录上，点击右侧收藏按钮。
+- 删除记录：选中后按 `Delete`，误删后按 `Command + Z` 撤销。
+- 打开链接：选中含链接记录后按 `Command + O`，或使用悬停按钮。
+- 暂停记录：点击菜单栏图标，选择“暂停记录”。
+- 退出程序：点击菜单栏图标，选择“退出”。
 
-```bash
-swift Scripts/generate_icon.swift
-Scripts/package_app.sh
-```
+## 设置
 
-构建完成后可直接打开 `dist/CVAssistant.app`，也可以把它拖到 `/Applications`。压缩包会同时输出到 `dist/CVAssistant.zip`。
+主界面右上角的齿轮按钮可以打开设置。当前设置分为：
 
-生成 DMG 时会在安装窗口根目录附带 `使用说明.txt`，说明安装、唤起、复制、粘贴、链接打开和托盘退出。
+- 通用：开机自启动、版本与更新、退出程序。
+- 历史：最大历史条数和当前本地历史数量。
+- 快捷键：自定义呼出历史窗口的快捷键。
+- 隐私：选择要排除的 App，并管理排除列表。
 
-生成 Developer ID 签名包：
+## 隐私
 
-```bash
-Scripts/sign_and_notarize.sh
-```
+剪贴板内容可能包含验证码、客户信息、内部链接、代码片段、Token、图片或文件路径。CVAssistant 的核心历史数据保存在本机，不会为了记录、搜索或复制功能上传剪贴板内容。
 
-未设置公证凭据时，脚本会输出签名后的 `dist/CVAssistant-signed.zip` 和 `dist/CVAssistant-signed.dmg`，并跳过 Apple 公证。
-
-如果本机已保存 Apple 公证凭据，可同时提交公证并装订 ticket：
-
-```bash
-xcrun notarytool store-credentials CVAssistantNotaryProfile --apple-id <Apple ID> --team-id <Team ID>
-NOTARY_PROFILE=CVAssistantNotaryProfile Scripts/sign_and_notarize.sh
-```
-
-公证流程会先公证 zip 并给 `.app` 贴票，再生成、签名、公证并贴票 DMG。公证成功后会输出 `dist/CVAssistant-notarized.zip` 和 `dist/CVAssistant-notarized.dmg`。
-
-## 验证
-
-```bash
-swift test
-python ~/.codex/skills/cvassistant-dev/scripts/quality_gate.py --root /Users/kerck/Workplace/CVAssistant
-git diff --check
-```
-
-## 手动验收重点
-
-- 从 Safari、Chrome、微信、钉钉、飞书、VS Code、Terminal、WPS/Office 复制中文、英文、数字、URL 和混排文本。
-- 确认历史顶部出现新内容，连续复制同一内容不重复保存。
-- 搜索中文词、英文词、数字、URL 域名。
-- 选中历史项后按 Enter，再粘贴到 TextEdit 或备忘录确认内容一致。
-- 暂停记录后复制内容不新增；恢复后正常新增。
-- 设置最大历史条数为较小值后确认旧记录被裁剪。
+建议对密码管理器、银行、企业内网工具等敏感 App 使用“排除 App”；临时不需要记录时，可以从菜单栏选择“暂停记录”。

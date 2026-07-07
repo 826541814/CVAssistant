@@ -17,6 +17,7 @@
 | 全局快捷键 | KeyboardShortcuts 或 Carbon RegisterEventHotKey | 可靠注册全局快捷键 |
 | 登录启动 | SMAppService | 现代 macOS 登录项 API |
 | 直接粘贴 | Accessibility API + 模拟 Command+V | 需要用户明确授权 |
+| 版本与更新 | 本地版本文件 + GitHub Release 手动检查 | 不引入常驻更新进程，保持轻量 |
 | 发布 | Developer ID 签名与公证，后续评估 Mac App Store | 早期迭代更快 |
 
 ## 2. macOS 目标版本
@@ -229,7 +230,9 @@ macOS 没有通用公开的剪贴板变化通知。轻量做法是定时检查 `
 
 - Developer ID 签名和公证。
 - 先不急于上架 Mac App Store。
-- 自动更新可在 beta 稳定后引入 Sparkle。
+- 版本号从项目根目录的 `VERSION` 和 `BUILD_NUMBER` 读取，打包时写入 `Info.plist`。
+- 当前阶段提供手动检查 GitHub Release 更新：用户点击后才联网，只读取公开版本元数据和下载地址。
+- 自动后台更新可在 beta 稳定后再评估 Sparkle；引入前必须确认签名、公证、appcast 和回滚流程。
 
 Mac App Store：
 
@@ -250,6 +253,7 @@ Mac App Store：
 | 图片和文件导致存储暴涨 | 内存和磁盘压力 | 图片本机保存并生成缩略图，列表按需解码，文件只存路径元数据 |
 | 敏感内容被记录 | 隐私风险 | 排除、暂停、清空、首次说明 |
 | SwiftUI 列表持有太多状态 | 内存超标 | 分页、轻量 row model、按需读取 |
+| 更新检查泄露使用数据 | 用户信任下降 | 只在用户手动点击时请求公开 Release，不上传剪贴板内容或本地状态 |
 
 ## 13. 初始工程决策
 

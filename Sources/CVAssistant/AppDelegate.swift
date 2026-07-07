@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKey: GlobalHotKey?
     private var statusItem: NSStatusItem!
     private var windowShortcutMonitor: Any?
+    private let updateChecker = UpdateChecker()
+    private var isCheckingForUpdates = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard singleInstanceCoordinator.acquire() else {
@@ -28,9 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        settingsWindowController = SettingsWindowController(settings: settings, store: store) { [weak self] in
-            self?.quit()
-        }
+        settingsWindowController = SettingsWindowController(
+            settings: settings,
+            store: store,
+            onCheckUpdates: { [weak self] in self?.checkForUpdates() },
+            onQuit: { [weak self] in self?.quit() }
+        )
         historyWindowController = HistoryWindowController(store: store, settings: settings) { [weak self] in
             self?.showSettings()
         }
@@ -73,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: settings.isRecordingPaused ? "恢复记录" : "暂停记录", action: #selector(toggleRecording), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "设置...", action: #selector(showSettings), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "检查更新...", action: #selector(checkForUpdates), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "清空历史...", action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q"))
@@ -165,6 +171,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func checkForUpdates() {
+        guard !isCheckingForUpdates else {
+            showInfo(title: "正在检查更新", message: "请稍候，CVAssistant 正在获取最新版本。")
+            return
+        }
+
+        isCheckingForUpdates = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isCheckingForUpdates = false }
+
+            do {
+                let result = try await self.updateChecker.check()
+                self.showUpdateResult(result)
+            } catch {
+                self.showError(title: "检查更新失败", message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func showUpdateResult(_ result: UpdateCheckResult) {
+        switch result {
+        case .upToDate:
+            showInfo(
+                title: "当前已是最新版本",
+                message: "你正在使用 \(AppVersion.displayText)。"
+            )
+        case .updateAvailable(let update):
+            let alert = NSAlert()
+            alert.messageText = "发现新版本 \(update.latestVersion)"
+            let releaseNotes = trimmedReleaseNotes(update.releaseNotes)
+            alert.informativeText = releaseNotes.isEmpty
+                ? "当前版本：\(update.currentVersion)。点击“下载更新”会打开最新版本下载页面。"
+                : "当前版本：\(update.currentVersion)。\n\n\(releaseNotes)"
+            alert.addButton(withTitle: "下载更新")
+            alert.addButton(withTitle: "稍后")
+            alert.alertStyle = .informational
+
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSWorkspace.shared.open(update.downloadURL)
+            }
+        }
+    }
+
+    private func trimmedReleaseNotes(_ notes: String) -> String {
+        let normalized = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard normalized.count > 700 else {
+            return normalized
+        }
+        return String(normalized.prefix(700)) + "..."
+    }
+
     @objc private func quit() {
         NSApp.terminate(nil)
     }
@@ -179,6 +237,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "CVAssistant 出错了"
         alert.informativeText = message
         alert.alertStyle = .critical
+        alert.runModal()
+    }
+
+    private func showError(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.runModal()
+    }
+
+    private func showInfo(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .informational
         alert.runModal()
     }
 }
