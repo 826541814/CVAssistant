@@ -210,7 +210,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private func makePaneStack() -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
-        stack.alignment = .width
+        stack.alignment = .leading
         stack.spacing = 14
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -230,13 +230,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         loginItemStatusLabel.textColor = .secondaryLabelColor
 
         let startupGroup = makeGroupStack()
-        startupGroup.addArrangedSubview(makeSettingRow(
+        addSettingRow(to: startupGroup,
             title: "开机自启动",
             detail: "登录 Mac 后自动启动 CVAssistant，并常驻菜单栏记录剪贴板。",
             control: loginItemCheckbox
-        ))
+        )
         startupGroup.addArrangedSubview(loginItemStatusLabel)
         stack.addArrangedSubview(startupGroup)
+        startupGroup.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true
 
         stack.addArrangedSubview(makeSeparator())
 
@@ -246,21 +247,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
         let updateButton = NSButton(title: "检查更新", target: self, action: #selector(checkForUpdates))
         updateButton.bezelStyle = .rounded
-        appGroup.addArrangedSubview(makeSettingRow(
+        addSettingRow(to: appGroup,
             title: "版本与更新",
             detail: "\(AppVersion.displayText)。手动检查 GitHub Release 是否有新版。",
             control: updateButton
-        ))
+        )
 
         let quitButton = NSButton(title: "退出程序", target: self, action: #selector(quitApp))
         quitButton.bezelStyle = .rounded
-        appGroup.addArrangedSubview(makeSettingRow(
+        addSettingRow(to: appGroup,
             title: "退出程序",
             detail: "停止后台记录并退出菜单栏进程；下次需要从应用程序重新打开。",
             control: quitButton
-        ))
+        )
 
         stack.addArrangedSubview(appGroup)
+        appGroup.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true
 
         return stack
     }
@@ -396,11 +398,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private func makeGroupStack() -> NSStackView {
         let group = NSStackView()
         group.orientation = .vertical
-        group.alignment = .width
+        group.alignment = .leading
         group.spacing = 12
         group.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 0)
         group.translatesAutoresizingMaskIntoConstraints = false
         return group
+    }
+
+    private func addSettingRow(to group: NSStackView, title: String, detail: String, control: NSView) {
+        let row = makeSettingRow(title: title, detail: detail, control: control)
+        group.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: group.widthAnchor, constant: -(group.edgeInsets.left + group.edgeInsets.right)).isActive = true
     }
 
     private func makeSettingRow(title: String, detail: String, control: NSView) -> NSView {
