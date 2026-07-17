@@ -183,8 +183,8 @@ public final class HistoryStore: @unchecked Sendable {
                 INSERT INTO clipboard_items (
                   id, content_type, preview_text, full_text, source_app_name,
                   source_app_bundle_id, content_hash, created_at, use_count,
-                  is_favorite, is_pinned, metadata_json, thumbnail_path
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     item.id,
@@ -199,7 +199,8 @@ public final class HistoryStore: @unchecked Sendable {
                     item.isFavorite ? 1 : 0,
                     item.isPinned ? 1 : 0,
                     item.metadataJSON,
-                    item.thumbnailPath
+                    item.thumbnailPath,
+                    item.favoriteOrder
                 ]
             )
             try trim(to: maxItems)
@@ -214,16 +215,19 @@ public final class HistoryStore: @unchecked Sendable {
     ) throws -> [ClipboardItem] {
         try queue.sync {
             let trimmed = searchText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let order = favoritesOnly
+                ? "is_pinned DESC, favorite_order DESC, created_at DESC"
+                : "is_pinned DESC, created_at DESC"
             if trimmed.isEmpty {
                 let favoriteFilter = favoritesOnly ? "WHERE is_favorite = 1" : ""
                 return try fetch(
                     """
                     SELECT id, content_type, preview_text, full_text, source_app_name,
                            source_app_bundle_id, content_hash, created_at, use_count,
-                           is_favorite, is_pinned, metadata_json, thumbnail_path
+                           is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
                     FROM clipboard_items
                     \(favoriteFilter)
-                    ORDER BY is_pinned DESC, created_at DESC
+                    ORDER BY \(order)
                     LIMIT ?
                     """,
                     [limit]
@@ -236,7 +240,7 @@ public final class HistoryStore: @unchecked Sendable {
                 """
                 SELECT id, content_type, preview_text, full_text, source_app_name,
                        source_app_bundle_id, content_hash, created_at, use_count,
-                       is_favorite, is_pinned, metadata_json, thumbnail_path
+                       is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
                 FROM clipboard_items
                 WHERE (
                     preview_text LIKE ? ESCAPE '\\'
@@ -244,7 +248,7 @@ public final class HistoryStore: @unchecked Sendable {
                     OR source_app_name LIKE ? ESCAPE '\\'
                 )
                 \(favoriteFilter)
-                ORDER BY is_pinned DESC, created_at DESC
+                ORDER BY \(order)
                 LIMIT ?
                 """,
                 [pattern, pattern, pattern, limit]
@@ -269,8 +273,8 @@ public final class HistoryStore: @unchecked Sendable {
                 INSERT OR REPLACE INTO clipboard_items (
                   id, content_type, preview_text, full_text, source_app_name,
                   source_app_bundle_id, content_hash, created_at, use_count,
-                  is_favorite, is_pinned, metadata_json, thumbnail_path
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     item.id,
@@ -285,7 +289,8 @@ public final class HistoryStore: @unchecked Sendable {
                     item.isFavorite ? 1 : 0,
                     item.isPinned ? 1 : 0,
                     item.metadataJSON,
-                    item.thumbnailPath
+                    item.thumbnailPath,
+                    item.favoriteOrder
                 ]
             )
         }
@@ -312,10 +317,63 @@ public final class HistoryStore: @unchecked Sendable {
 
     public func setFavorite(id: String, isFavorite: Bool) throws {
         try queue.sync {
+            if isFavorite {
+                try execute(
+                    """
+                    UPDATE clipboard_items
+                    SET is_favorite = 1,
+                        favorite_order = (
+                          SELECT COALESCE(MAX(favorite_order), 0) + 1
+                          FROM clipboard_items
+                          WHERE is_favorite = 1 AND is_pinned = 0
+                        )
+                    WHERE id = ?
+                    """,
+                    [id]
+                )
+            } else {
+                try execute(
+                    "UPDATE clipboard_items SET is_favorite = 0, is_pinned = 0, favorite_order = 0 WHERE id = ?",
+                    [id]
+                )
+            }
+        }
+    }
+
+    public func setPinned(id: String, isPinned: Bool) throws {
+        try queue.sync {
             try execute(
-                "UPDATE clipboard_items SET is_favorite = ? WHERE id = ?",
-                [isFavorite ? 1 : 0, id]
+                """
+                UPDATE clipboard_items
+                SET is_favorite = 1,
+                    is_pinned = ?,
+                    favorite_order = (
+                      SELECT COALESCE(MAX(favorite_order), 0) + 1
+                      FROM clipboard_items
+                      WHERE is_favorite = 1 AND is_pinned = ?
+                    )
+                WHERE id = ?
+                """,
+                [isPinned ? 1 : 0, isPinned ? 1 : 0, id]
             )
+        }
+    }
+
+    public func reorderFavorites(ids: [String]) throws {
+        try queue.sync {
+            try execute("BEGIN IMMEDIATE", [])
+            do {
+                for (index, id) in ids.enumerated() {
+                    try execute(
+                        "UPDATE clipboard_items SET favorite_order = ? WHERE id = ? AND is_favorite = 1",
+                        [ids.count - index, id]
+                    )
+                }
+                try execute("COMMIT", [])
+            } catch {
+                try? execute("ROLLBACK", [])
+                throw error
+            }
         }
     }
 
@@ -353,13 +411,15 @@ public final class HistoryStore: @unchecked Sendable {
               is_favorite INTEGER NOT NULL DEFAULT 0,
               is_pinned INTEGER NOT NULL DEFAULT 0,
               metadata_json TEXT,
-              thumbnail_path TEXT
+              thumbnail_path TEXT,
+              favorite_order INTEGER NOT NULL DEFAULT 0
             );
             """,
             []
         )
         try addColumnIfMissing(name: "metadata_json", definition: "metadata_json TEXT")
         try addColumnIfMissing(name: "thumbnail_path", definition: "thumbnail_path TEXT")
+        try addColumnIfMissing(name: "favorite_order", definition: "favorite_order INTEGER NOT NULL DEFAULT 0")
         try execute(
             "CREATE INDEX IF NOT EXISTS idx_clipboard_items_created_at ON clipboard_items(created_at DESC)",
             []
@@ -462,7 +522,8 @@ public final class HistoryStore: @unchecked Sendable {
                 createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 7)),
                 useCount: Int(sqlite3_column_int(statement, 8)),
                 isFavorite: sqlite3_column_int(statement, 9) == 1,
-                isPinned: sqlite3_column_int(statement, 10) == 1
+                isPinned: sqlite3_column_int(statement, 10) == 1,
+                favoriteOrder: Int(sqlite3_column_int(statement, 13))
             ))
         }
         return items
@@ -520,7 +581,7 @@ public final class HistoryStore: @unchecked Sendable {
     private static let baseSelectSQL = """
     SELECT id, content_type, preview_text, full_text, source_app_name,
            source_app_bundle_id, content_hash, created_at, use_count,
-           is_favorite, is_pinned, metadata_json, thumbnail_path
+           is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
     FROM clipboard_items
     """
 

@@ -107,6 +107,29 @@ import Testing
     #expect(!favorites.map(\.id).contains(normal.id))
 }
 
+@Test func storeOrdersAndPinsFavorites() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = try HistoryStore(path: directory.appendingPathComponent("history.sqlite"))
+
+    let first = try #require(try store.addText("第一条", sourceAppName: nil, sourceAppBundleID: nil, maxItems: 20))
+    let second = try #require(try store.addText("第二条", sourceAppName: nil, sourceAppBundleID: nil, maxItems: 20))
+    let third = try #require(try store.addText("第三条", sourceAppName: nil, sourceAppBundleID: nil, maxItems: 20))
+    try store.setFavorite(id: first.id, isFavorite: true)
+    try store.setFavorite(id: second.id, isFavorite: true)
+    try store.setPinned(id: first.id, isPinned: true)
+    try store.setFavorite(id: third.id, isFavorite: true)
+
+    #expect(try store.query(favoritesOnly: true).map(\.id) == [first.id, third.id, second.id])
+
+    try store.reorderFavorites(ids: [first.id, second.id, third.id])
+    #expect(try store.query(favoritesOnly: true).map(\.id) == [first.id, second.id, third.id])
+
+    try store.setPinned(id: second.id, isPinned: true)
+    #expect(try store.query(favoritesOnly: true).map(\.id) == [second.id, first.id, third.id])
+}
+
 @Test func storePromotesExistingItemWhenCopiedAgain() throws {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)

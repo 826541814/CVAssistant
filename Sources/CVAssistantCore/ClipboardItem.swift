@@ -22,6 +22,7 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
     public let useCount: Int
     public let isFavorite: Bool
     public let isPinned: Bool
+    public let favoriteOrder: Int
 
     public init(
         id: String = UUID().uuidString,
@@ -36,7 +37,8 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
         createdAt: Date = Date(),
         useCount: Int = 0,
         isFavorite: Bool = false,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        favoriteOrder: Int = 0
     ) {
         self.id = id
         self.contentType = contentType
@@ -51,6 +53,7 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
         self.useCount = useCount
         self.isFavorite = isFavorite
         self.isPinned = isPinned
+        self.favoriteOrder = favoriteOrder
     }
 }
 

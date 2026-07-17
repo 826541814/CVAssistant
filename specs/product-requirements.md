@@ -50,7 +50,7 @@ macOS 系统剪贴板默认只能保留当前一条内容。对于中文办公�
 - FR-11: 应用 SHOULD 对明显冲突或不可用的快捷键给出提示。
 - FR-15: 应用 MUST 支持清空全部历史。
 - FR-16: 应用 MUST 支持删除单条历史，并 SHOULD 支持右键删除、Delete 快捷键删除和撤销最近一次删除。
-- FR-17: 应用 SHOULD 支持收藏或置顶常用内容。
+- FR-17: 应用 SHOULD 支持收藏常用内容、在收藏列表内拖动排序和切换置顶；置顶项始终显示在普通收藏之前，新收藏默认显示在置顶项之后、其他普通收藏之前。
 - FR-18: 收藏或置顶内容 SHOULD 默认不被普通历史清理策略删除。
 - FR-19: MVP MUST 至少支持纯文本和 URL。
 - FR-20: 应用 SHOULD 支持图片和文件记录；图片在本机保存可恢复数据和缩略图，文件只记录路径等元数据；RTF 和 HTML 后续再扩展。
@@ -134,6 +134,10 @@ Given 用户刚删除一条历史记录，When 用户按 Command+Z，Then 被删
 ### AC-12: 收藏和置顶可被快速找回 (FR-17, FR-18)
 
 Given 用户收藏或置顶一条记录，When 用户打开收藏筛选，Then 该记录可见，并且不会被普通历史条数清理删除。
+
+### AC-12a: 收藏可排序且新收藏位于置顶项下方 (FR-17)
+
+Given 收藏列表同时有置顶项和普通收藏，When 用户新增收藏或在同一分组内拖动记录，Then 新收藏显示在所有置顶项之后、其他普通收藏之前，拖动后的分组内顺序重启后仍然保留。
 
 ### AC-13: 排除 App 不记录内容 (FR-21, NFR-9)
 
@@ -258,6 +262,7 @@ interface ClipboardHistoryItem {
   useCount: number;
   isFavorite: boolean;
   isPinned: boolean;
+  favoriteOrder: number;
 }
 
 interface HistoryQuery {
@@ -298,6 +303,8 @@ interface HistoryStore {
   deleteItem(id: string): Promise<void>;
   clearAll(options: { includeFavorites: boolean }): Promise<void>;
   query(query: HistoryQuery): Promise<HistoryQueryResult>;
+  setPinned(id: string, isPinned: boolean): Promise<void>;
+  reorderFavorites(ids: string[]): Promise<void>;
   trimToLimit(maxItems: number): Promise<void>;
 }
 ```
@@ -320,6 +327,7 @@ interface HistoryStore {
 | ClipboardHistoryItem | useCount | Int | 默认 0 |
 | ClipboardHistoryItem | isFavorite | Bool | 默认 false |
 | ClipboardHistoryItem | isPinned | Bool | 默认 false |
+| ClipboardHistoryItem | favoriteOrder | Int | 默认 0，收藏列表内持久化排序 |
 | Settings | maxHistoryItems | Int | 默认 500，建议范围 20-5000 |
 | Settings | globalShortcut | String | 建议默认 Command+Shift+C |
 | Settings | excludedBundleIds | [String] | 默认空 |

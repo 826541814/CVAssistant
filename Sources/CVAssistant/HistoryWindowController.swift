@@ -3,6 +3,7 @@ import CVAssistantCore
 
 final class HistoryWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSWindowDelegate {
     private static let frameStoreName = "history"
+    private static let favoriteDragType = NSPasteboard.PasteboardType("com.cvassistant.favorite-item")
     private let store: HistoryStore
     private let settings: AppSettings
     private let onSettings: () -> Void
@@ -151,6 +152,8 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.delegate = self
         tableView.dataSource = self
+        tableView.registerForDraggedTypes([Self.favoriteDragType])
+        tableView.setDraggingSourceOperationMask(.move, forLocal: true)
         tableView.doubleAction = #selector(copySelectedItemAction)
         tableView.target = self
         tableView.onReturn = { [weak self] in self?.copySelectedItem(shouldClose: true) }
@@ -349,6 +352,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             onFavorite: { [weak self] in
                 self?.toggleFavoriteState(itemID: item.id, currentValue: item.isFavorite)
             },
+            onPin: { [weak self] in
+                self?.togglePinnedState(itemID: item.id, currentValue: item.isPinned)
+            },
             onOpenLink: { [weak self] in
                 self?.openLinks(in: item)
             },
@@ -359,12 +365,72 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         return historyCell
     }
 
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard canReorderFavorites, items.indices.contains(row) else { return nil }
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(items[row].id, forType: Self.favoriteDragType)
+        return pasteboardItem
+    }
+
+    func tableView(
+        _ tableView: NSTableView,
+        validateDrop info: NSDraggingInfo,
+        proposedRow row: Int,
+        proposedDropOperation dropOperation: NSTableView.DropOperation
+    ) -> NSDragOperation {
+        guard canReorderFavorites,
+              let id = info.draggingPasteboard.string(forType: Self.favoriteDragType),
+              let sourceIndex = items.firstIndex(where: { $0.id == id })
+        else {
+            return []
+        }
+
+        let pinnedCount = items.prefix { $0.isPinned }.count
+        let allowedRows = items[sourceIndex].isPinned ? 0...pinnedCount : pinnedCount...items.count
+        guard allowedRows.contains(row) else { return [] }
+        tableView.setDropRow(row, dropOperation: .above)
+        return .move
+    }
+
+    func tableView(
+        _ tableView: NSTableView,
+        acceptDrop info: NSDraggingInfo,
+        row: Int,
+        dropOperation: NSTableView.DropOperation
+    ) -> Bool {
+        guard let id = info.draggingPasteboard.string(forType: Self.favoriteDragType),
+              let sourceIndex = items.firstIndex(where: { $0.id == id })
+        else {
+            return false
+        }
+
+        var reordered = items
+        let movedItem = reordered.remove(at: sourceIndex)
+        let destination = min(row > sourceIndex ? row - 1 : row, reordered.count)
+        reordered.insert(movedItem, at: destination)
+        do {
+            try store.reorderFavorites(ids: reordered.map(\.id))
+            reload()
+            selectItem(id: id)
+            return true
+        } catch {
+            statusLabel.stringValue = "收藏排序失败"
+            return false
+        }
+    }
+
+    private var canReorderFavorites: Bool {
+        filterMode == .favorites
+            && searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && contentFilterMode == .all
+    }
+
     private func reload() {
         do {
             let queriedItems = try store.query(
                 searchText: searchField.stringValue,
                 favoritesOnly: filterMode == .favorites,
-                limit: settings.maxHistoryItems
+                limit: filterMode == .favorites ? 5_000 : settings.maxHistoryItems
             )
             items = queriedItems.filter(itemMatchesContentFilter)
             tableView.reloadData()
@@ -560,6 +626,16 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         }
     }
 
+    private func togglePinnedState(itemID: String, currentValue: Bool) {
+        do {
+            try store.setPinned(id: itemID, isPinned: !currentValue)
+            reload()
+            selectItem(id: itemID)
+        } catch {
+            statusLabel.stringValue = "置顶状态更新失败"
+        }
+    }
+
     @objc private func clearAllItems() {
         let alert = NSAlert()
         alert.messageText = "清空剪贴板历史？"
@@ -594,6 +670,7 @@ private final class HistoryCellView: NSTableCellView {
     private let timeLabel = NSTextField(labelWithString: "")
     private let copyLinkButton = NSButton()
     private let openLinkButton = NSButton()
+    private let pinButton = NSButton()
     private let favoriteButton = NSButton()
     private let visualContainer = NSView()
     private let thumbnailImageView = NSImageView()
@@ -605,9 +682,9 @@ private final class HistoryCellView: NSTableCellView {
     private var textVisualGapConstraint: NSLayoutConstraint?
     private var trackingAreaRef: NSTrackingArea?
     private var onFavorite: (() -> Void)?
+    private var onPin: (() -> Void)?
     private var onOpenLink: (() -> Void)?
     private var onCopyLink: (() -> Void)?
-    private var isFavorite = false
     private var hasLinks = false
 
     init(identifier: NSUserInterfaceItemIdentifier) {
@@ -664,6 +741,7 @@ private final class HistoryCellView: NSTableCellView {
 
         configureActionButton(copyLinkButton, symbolName: "link", accessibilityDescription: "提取 URL", tooltip: "提取 URL", action: #selector(copyLinkClicked))
         configureActionButton(openLinkButton, symbolName: "arrow.up.right.square", accessibilityDescription: "打开 URL", tooltip: "打开 URL", action: #selector(openLinkClicked))
+        configureActionButton(pinButton, symbolName: "pin", accessibilityDescription: "置顶", tooltip: "置顶", action: #selector(pinClicked))
         configureActionButton(favoriteButton, symbolName: "star", accessibilityDescription: "收藏", tooltip: "收藏", action: #selector(favoriteClicked))
 
         rightContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -683,6 +761,7 @@ private final class HistoryCellView: NSTableCellView {
         actionButtonRow.translatesAutoresizingMaskIntoConstraints = false
         actionButtonRow.addArrangedSubview(copyLinkButton)
         actionButtonRow.addArrangedSubview(openLinkButton)
+        actionButtonRow.addArrangedSubview(pinButton)
         actionButtonRow.addArrangedSubview(favoriteButton)
         actionStack.addArrangedSubview(actionButtonRow)
         rightContainer.addSubview(actionStack)
@@ -710,7 +789,7 @@ private final class HistoryCellView: NSTableCellView {
             titleLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 46),
             rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             rightContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-            rightContainer.widthAnchor.constraint(equalToConstant: 72),
+            rightContainer.widthAnchor.constraint(equalToConstant: 94),
             rightContainer.heightAnchor.constraint(equalToConstant: 42),
             actionStack.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
             actionStack.topAnchor.constraint(equalTo: rightContainer.topAnchor),
@@ -720,6 +799,8 @@ private final class HistoryCellView: NSTableCellView {
             copyLinkButton.heightAnchor.constraint(equalToConstant: 18),
             openLinkButton.widthAnchor.constraint(equalToConstant: 18),
             openLinkButton.heightAnchor.constraint(equalToConstant: 18),
+            pinButton.widthAnchor.constraint(equalToConstant: 18),
+            pinButton.heightAnchor.constraint(equalToConstant: 18),
             favoriteButton.widthAnchor.constraint(equalToConstant: 18),
             favoriteButton.heightAnchor.constraint(equalToConstant: 18)
         ])
@@ -771,21 +852,22 @@ private final class HistoryCellView: NSTableCellView {
     func configure(
         with item: ClipboardItem,
         onFavorite: @escaping () -> Void,
+        onPin: @escaping () -> Void,
         onOpenLink: @escaping () -> Void,
         onCopyLink: @escaping () -> Void
     ) {
         self.onFavorite = onFavorite
+        self.onPin = onPin
         self.onOpenLink = onOpenLink
         self.onCopyLink = onCopyLink
-        isFavorite = item.isFavorite
         hasLinks = Self.hasLinks(in: item)
         configureVisual(for: item)
 
         let typeText = Self.typeText(for: item.contentType)
         titleLabel.stringValue = Self.titleText(for: item)
-        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 132)
+        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 154)
         let source = item.sourceAppName ?? "未知来源"
-        let favorite = item.isFavorite ? " · 已收藏" : ""
+        let favorite = item.isPinned ? " · 已置顶" : (item.isFavorite ? " · 已收藏" : "")
         metaLabel.stringValue = Self.metaText(for: item, source: source, favorite: favorite)
         timeLabel.stringValue = Self.relativeDate(item.createdAt)
         favoriteButton.state = item.isFavorite ? .on : .off
@@ -794,6 +876,12 @@ private final class HistoryCellView: NSTableCellView {
             accessibilityDescription: item.isFavorite ? "取消收藏" : "收藏"
         )
         favoriteButton.toolTip = item.isFavorite ? "取消收藏" : "收藏"
+        pinButton.state = item.isPinned ? .on : .off
+        pinButton.image = NSImage(
+            systemSymbolName: item.isPinned ? "pin.fill" : "pin",
+            accessibilityDescription: item.isPinned ? "取消置顶" : "置顶"
+        )
+        pinButton.toolTip = item.isPinned ? "取消置顶" : "置顶"
         showActionButtons(false)
         setAccessibilityLabel("\(typeText)，\(item.previewText)，来源 \(source)，\(Self.relativeDate(item.createdAt))")
     }
@@ -837,6 +925,10 @@ private final class HistoryCellView: NSTableCellView {
         onFavorite?()
     }
 
+    @objc private func pinClicked() {
+        onPin?()
+    }
+
     @objc private func openLinkClicked() {
         onOpenLink?()
     }
@@ -850,9 +942,11 @@ private final class HistoryCellView: NSTableCellView {
         let showLinkButtons = show && hasLinks
         copyLinkButton.isHidden = !showLinkButtons
         openLinkButton.isHidden = !showLinkButtons
+        pinButton.isHidden = !show
         favoriteButton.isHidden = !show
         copyLinkButton.alphaValue = showLinkButtons ? 1 : 0
         openLinkButton.alphaValue = showLinkButtons ? 1 : 0
+        pinButton.alphaValue = show ? 1 : 0
         favoriteButton.alphaValue = show ? 1 : 0
         timeLabel.alphaValue = 1
     }
