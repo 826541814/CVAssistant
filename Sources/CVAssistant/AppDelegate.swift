@@ -136,8 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showHistory() {
-        historyWindowController.showWindow(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        // 历史面板是 non-activating panel：不激活 CVAssistant，前台 App 保持不变，
+        // 这样双击条目时 Command+V 能落到用户原来的输入焦点上。
         historyWindowController.refreshAndFocus()
     }
 

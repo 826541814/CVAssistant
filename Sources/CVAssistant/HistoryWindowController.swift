@@ -66,12 +66,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         self.settings = settings
         self.onSettings = onSettings
 
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 440),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
+        let window = HistoryPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 440))
         window.title = "剪贴板历史"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -154,7 +149,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.dataSource = self
         tableView.registerForDraggedTypes([Self.favoriteDragType])
         tableView.setDraggingSourceOperationMask(.move, forLocal: true)
-        tableView.doubleAction = #selector(copySelectedItemAction)
+        tableView.doubleAction = #selector(pasteClickedItemAction)
         tableView.target = self
         tableView.onReturn = { [weak self] in self?.copySelectedItem(shouldClose: true) }
         tableView.onCopy = { [weak self] in self?.copySelectedItem(shouldClose: false) }
@@ -240,6 +235,11 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     func windowWillClose(_ notification: Notification) {
         saveWindowFrame()
+    }
+
+    /// 浮动面板失去键盘焦点（用户点回其它 App）时自动隐藏，避免一直盖在其它窗口上。
+    func windowDidResignKey(_ notification: Notification) {
+        window?.orderOut(nil)
     }
 
     private func updateCompactChrome() {
@@ -459,22 +459,34 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         onSettings()
     }
 
-    @objc private func copySelectedItemAction() {
-        copySelectedItem(shouldClose: true)
+    /// 双击：写入剪贴板 → 隐藏面板 → 向原前台 App 发送 Command+V。
+    /// 未授予辅助功能权限时回退为仅复制，并保留面板显示提示。
+    @objc private func pasteClickedItemAction() {
+        guard tableView.clickedRow >= 0, tableView.clickedRow == tableView.selectedRow else { return }
+        guard copySelectedItem(shouldClose: false) else { return }
+
+        guard PasteSimulator.isTrusted(prompt: true) else {
+            statusLabel.stringValue = "已复制，开启辅助功能权限后可直接粘贴"
+            return
+        }
+        window?.orderOut(nil)
+        PasteSimulator.pasteToFrontmostApp()
     }
 
-    private func copySelectedItem(shouldClose: Bool) {
-        guard let item = selectedItem else { return }
+    @discardableResult
+    private func copySelectedItem(shouldClose: Bool) -> Bool {
+        guard let item = selectedItem else { return false }
         NotificationCenter.default.post(name: .cvAssistantSuppressClipboardHash, object: item.contentHash)
         guard writeItemToPasteboard(item) else {
             statusLabel.stringValue = "复制失败，原内容可能不可用"
-            return
+            return false
         }
         try? store.incrementUseCount(id: item.id)
         statusLabel.stringValue = "已复制选中内容"
         if shouldClose {
             window?.orderOut(nil)
         }
+        return true
     }
 
     private func writeItemToPasteboard(_ item: ClipboardItem) -> Bool {
