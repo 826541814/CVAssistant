@@ -7,55 +7,90 @@ import UniformTypeIdentifiers
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private static let frameStoreName = "settings"
     private let settings: AppSettings
+    private let translationSettings: TranslationSettings
     private let store: HistoryStore
     private let onCheckUpdates: () -> Void
     private let onQuit: () -> Void
 
-    private let loginItemCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let loginItemStatusLabel = NSTextField(labelWithString: "")
+    private let loginItemSwitch = NSSwitch()
+    private var loginItemRow: SettingsRowView?
     private let maxItemsField = NSTextField()
-    private let shortcutRecorder = ShortcutRecorderButton()
-    private let excludedLabel = NSTextField(labelWithString: "")
-    private let historyCountLabel = NSTextField(labelWithString: "")
-    private let excludedListStack = NSStackView()
-    private let excludedDocumentView = NSView()
-    private let excludedScrollView = NSScrollView()
+    private var historyCountRow: SettingsRowView?
+    private let historyShortcutRecorder = ShortcutRecorderButton()
+    private let translateShortcutRecorder = ShortcutRecorderButton()
+    private let translatorShortcutRecorder = ShortcutRecorderButton()
+    private let shortcutStatusLabel = SettingsForm.secondary("", size: 12)
+    private let excludedSection = SettingsSectionView()
 
     private let splitViewController = NSSplitViewController()
     private let sidebarTableView = NSTableView()
     private var detailContainer = NSView()
+    private var currentPage: Page = .history
 
-    private struct Section {
-        let title: String
-        let icon: String
+    enum Page {
+        case history, preferences, privacy, translation, shortcuts, general
+
+        var title: String {
+            switch self {
+            case .history: return "历史记录"
+            case .preferences: return "偏好设置"
+            case .privacy: return "隐私"
+            case .translation: return "翻译服务"
+            case .shortcuts: return "快捷键"
+            case .general: return "通用设置"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .history: return "clock"
+            case .preferences: return "slider.horizontal.3"
+            case .privacy: return "hand.raised"
+            case .translation: return "character.bubble"
+            case .shortcuts: return "keyboard"
+            case .general: return "gearshape"
+            }
+        }
     }
 
-    private let sections: [Section] = [
-        Section(title: "通用", icon: "gear"),
-        Section(title: "历史", icon: "clock"),
-        Section(title: "快捷键", icon: "keyboard"),
-        Section(title: "隐私", icon: "lock.shield"),
+    private enum SidebarItem {
+        case header(String)
+        case page(Page)
+    }
+
+    private let sidebarItems: [SidebarItem] = [
+        .header("剪贴板"), .page(.history), .page(.preferences), .page(.privacy),
+        .header("翻译"), .page(.translation),
+        .header("通用"), .page(.shortcuts), .page(.general),
     ]
+
+    private enum ShortcutKind {
+        case history, translateSelection, showTranslator
+    }
 
     init(
         settings: AppSettings,
+        translationSettings: TranslationSettings,
         store: HistoryStore,
         onCheckUpdates: @escaping () -> Void = {},
         onQuit: @escaping () -> Void = { NSApp.terminate(nil) }
     ) {
         self.settings = settings
+        self.translationSettings = translationSettings
         self.store = store
         self.onCheckUpdates = onCheckUpdates
         self.onQuit = onQuit
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),
-            styleMask: [.titled, .closable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.title = "通用 — CVAssistant 设置"
+        window.title = "CVAssistant 设置"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 620, height: 460)
+        window.minSize = NSSize(width: 700, height: 460)
         WindowFrameStore.restore(window, named: Self.frameStoreName)
         super.init(window: window)
         window.delegate = self
@@ -64,6 +99,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func select(page: Page) {
+        guard let row = sidebarItems.firstIndex(where: {
+            if case .page(let candidate) = $0 { return candidate == page }
+            return false
+        }) else { return }
+        sidebarTableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        showDetail(page)
+    }
 
     override func showWindow(_ sender: Any?) {
         refresh()
@@ -84,27 +128,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private func buildUI() {
         guard let window else { return }
 
-        // Sidebar
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: makeSidebarViewController())
-        sidebarItem.minimumThickness = 160
-        sidebarItem.maximumThickness = 220
+        sidebarItem.minimumThickness = 190
+        sidebarItem.maximumThickness = 240
+        sidebarItem.canCollapse = false
 
-        // Detail
         let detailVC = NSViewController()
         detailContainer = NSView()
         detailContainer.translatesAutoresizingMaskIntoConstraints = false
         detailVC.view = detailContainer
         let detailItem = NSSplitViewItem(viewController: detailVC)
-        detailItem.minimumThickness = 400
+        detailItem.minimumThickness = 480
 
         splitViewController.addSplitViewItem(sidebarItem)
         splitViewController.addSplitViewItem(detailItem)
-
         window.contentViewController = splitViewController
 
-        // Select first row
-        sidebarTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        showDetail(at: 0)
+        select(page: .history)
     }
 
     private func makeSidebarViewController() -> NSViewController {
@@ -113,415 +153,279 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SidebarColumn"))
-        column.title = ""
         sidebarTableView.addTableColumn(column)
         sidebarTableView.headerView = nil
         sidebarTableView.style = .sourceList
-        sidebarTableView.rowHeight = 32
+        sidebarTableView.backgroundColor = .clear
         sidebarTableView.dataSource = self
         sidebarTableView.delegate = self
-        sidebarTableView.selectionHighlightStyle = .regular
 
         scrollView.documentView = sidebarTableView
         vc.view = scrollView
         return vc
     }
 
-    // MARK: - NSTableViewDataSource / Delegate
+    // MARK: - Sidebar
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        sections.count
+        sidebarItems.count
+    }
+
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+        if case .header = sidebarItems[row] { return true }
+        return false
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        if case .page = sidebarItems[row] { return true }
+        return false
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if case .header = sidebarItems[row] { return 28 }
+        return 30
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cellID = NSUserInterfaceItemIdentifier("SidebarCell")
-        let cell: NSTableCellView
-        if let reused = tableView.makeView(withIdentifier: cellID, owner: nil) as? NSTableCellView {
-            cell = reused
-        } else {
-            cell = NSTableCellView()
-            cell.identifier = cellID
-
-            let imageView = NSImageView()
-            imageView.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(imageView)
-            cell.imageView = imageView
-
-            let textField = NSTextField(labelWithString: "")
-            textField.translatesAutoresizingMaskIntoConstraints = false
-            textField.font = .systemFont(ofSize: 13)
-            cell.addSubview(textField)
-            cell.textField = textField
-
+        switch sidebarItems[row] {
+        case .header(let title):
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 11, weight: .semibold)
+            label.textColor = .tertiaryLabelColor
+            let cell = NSTableCellView()
+            label.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(label)
             NSLayoutConstraint.activate([
-                imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-                imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                imageView.widthAnchor.constraint(equalToConstant: 18),
-                imageView.heightAnchor.constraint(equalToConstant: 18),
-                textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 6),
-                textField.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4),
-                textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+                label.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
             ])
+            return cell
+        case .page(let page):
+            return makeSidebarCell(page: page)
         }
+    }
 
-        let section = sections[row]
-        cell.textField?.stringValue = section.title
-        cell.imageView?.image = NSImage(systemSymbolName: section.icon, accessibilityDescription: section.title)
-        cell.imageView?.contentTintColor = .controlAccentColor
+    private func makeSidebarCell(page: Page) -> NSView {
+        let cell = NSTableCellView()
+        let imageView = NSImageView(image: NSImage(systemSymbolName: page.icon, accessibilityDescription: page.title) ?? NSImage())
+        imageView.symbolConfiguration = .init(pointSize: 14, weight: .regular)
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        let textField = NSTextField(labelWithString: page.title)
+        textField.font = .systemFont(ofSize: 13)
+        textField.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(imageView)
+        cell.addSubview(textField)
+        cell.imageView = imageView
+        cell.textField = textField
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+            imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            imageView.widthAnchor.constraint(equalToConstant: 20),
+            textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 8),
+            textField.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4),
+            textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
         return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         let row = sidebarTableView.selectedRow
-        guard row >= 0 else { return }
-        showDetail(at: row)
+        guard row >= 0, case .page(let page) = sidebarItems[row], page != currentPage || detailContainer.subviews.isEmpty else { return }
+        showDetail(page)
     }
 
-    // MARK: - Detail Panes
+    // MARK: - Pages
 
-    private func showDetail(at index: Int) {
-        // Update window title
-        window?.title = "\(sections[index].title) — CVAssistant 设置"
-
-        // Remove old detail content
+    private func showDetail(_ page: Page) {
+        currentPage = page
+        window?.title = "\(page.title) — CVAssistant 设置"
         detailContainer.subviews.forEach { $0.removeFromSuperview() }
 
         let pane: NSView
-        switch index {
-        case 0: pane = makeGeneralPane()
-        case 1: pane = makeHistoryPane()
-        case 2: pane = makeShortcutPane()
-        case 3: pane = makePrivacyPane()
-        default: return
+        switch page {
+        case .history: pane = makeHistoryPane()
+        case .preferences: pane = makePreferencesPane()
+        case .privacy: pane = makePrivacyPane()
+        case .translation: pane = TranslationSettingsPane(settings: translationSettings)
+        case .shortcuts: pane = makeShortcutPane()
+        case .general: pane = makeGeneralPane()
         }
-
         pane.translatesAutoresizingMaskIntoConstraints = false
         detailContainer.addSubview(pane)
         NSLayoutConstraint.activate([
             pane.topAnchor.constraint(equalTo: detailContainer.topAnchor),
             pane.leadingAnchor.constraint(equalTo: detailContainer.leadingAnchor),
             pane.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor),
-            pane.bottomAnchor.constraint(lessThanOrEqualTo: detailContainer.bottomAnchor),
+            pane.bottomAnchor.constraint(equalTo: detailContainer.bottomAnchor),
         ])
+        refresh()
     }
 
-    private func makePaneStack() -> NSStackView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 14
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        return stack
+    private func makePreferencesPane() -> NSView {
+        let page = SettingsPageView(title: "偏好设置")
+        let section = SettingsSectionView()
+        let rows: [(String, String, Bool, Selector)] = [
+            ("清空搜索", "下次打开时搜索框为空，列表从最新记录开始。",
+             settings.clearsSearchOnHide, #selector(toggleClearsSearch(_:))),
+            ("回到“全部”标签", "关闭后会保留上次停留的“全部”或“收藏”（可用 Tab 切换）。",
+             settings.resetsFilterModeOnHide, #selector(toggleResetsFilterMode(_:))),
+            ("收藏分组回到“全部”", "关闭后会保留上次选中的收藏分组。",
+             settings.resetsFavoriteGroupOnHide, #selector(toggleResetsFavoriteGroup(_:))),
+        ]
+        for (title, detail, isOn, action) in rows {
+            let toggle = NSSwitch()
+            toggle.state = isOn ? .on : .off
+            toggle.target = self
+            toggle.action = action
+            section.addRow(title: title, detail: detail, accessory: toggle)
+        }
+        page.addSection(
+            section, header: "历史窗口隐藏后",
+            footer: "粘贴、按 Esc、点到其它 App 等方式关闭历史窗口时生效。"
+        )
+        return page
     }
 
-    private func makeGeneralPane() -> NSView {
-        let stack = makePaneStack()
+    @objc private func toggleClearsSearch(_ sender: NSSwitch) {
+        settings.clearsSearchOnHide = sender.state == .on
+    }
 
-        stack.addArrangedSubview(makeSectionTitle("启动"))
+    @objc private func toggleResetsFilterMode(_ sender: NSSwitch) {
+        settings.resetsFilterModeOnHide = sender.state == .on
+    }
 
-        loginItemCheckbox.target = self
-        loginItemCheckbox.action = #selector(toggleLoginItem)
-        loginItemCheckbox.allowsMixedState = false
-        loginItemCheckbox.setAccessibilityLabel("开机自启动")
-        loginItemStatusLabel.font = .systemFont(ofSize: 12)
-        loginItemStatusLabel.textColor = .secondaryLabelColor
-
-        let startupGroup = makeGroupStack()
-        addSettingRow(to: startupGroup,
-            title: "开机自启动",
-            detail: "登录 Mac 后自动启动 CVAssistant，并常驻菜单栏记录剪贴板。",
-            control: loginItemCheckbox
-        )
-        startupGroup.addArrangedSubview(loginItemStatusLabel)
-        stack.addArrangedSubview(startupGroup)
-        startupGroup.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true
-
-        stack.addArrangedSubview(makeSeparator())
-
-        stack.addArrangedSubview(makeSectionTitle("应用"))
-
-        let appGroup = makeGroupStack()
-
-        let updateButton = NSButton(title: "检查更新", target: self, action: #selector(checkForUpdates))
-        updateButton.bezelStyle = .rounded
-        addSettingRow(to: appGroup,
-            title: "版本与更新",
-            detail: "\(AppVersion.displayText)。手动检查 GitHub Release 是否有新版。",
-            control: updateButton
-        )
-
-        let quitButton = NSButton(title: "退出程序", target: self, action: #selector(quitApp))
-        quitButton.bezelStyle = .rounded
-        addSettingRow(to: appGroup,
-            title: "退出程序",
-            detail: "停止后台记录并退出菜单栏进程；下次需要从应用程序重新打开。",
-            control: quitButton
-        )
-
-        stack.addArrangedSubview(appGroup)
-        appGroup.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true
-
-        return stack
+    @objc private func toggleResetsFavoriteGroup(_ sender: NSSwitch) {
+        settings.resetsFavoriteGroupOnHide = sender.state == .on
     }
 
     private func makeHistoryPane() -> NSView {
-        let stack = makePaneStack()
-
-        stack.addArrangedSubview(makeSectionTitle("历史记录"))
-
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.spacing = 10
-        row.alignment = .centerY
-        row.addArrangedSubview(NSTextField(labelWithString: "最大历史条数"))
+        let page = SettingsPageView(title: "历史记录")
 
         maxItemsField.alignment = .right
         maxItemsField.placeholderString = "500"
+        maxItemsField.bezelStyle = .roundedBezel
         maxItemsField.target = self
         maxItemsField.action = #selector(saveMaxItems)
-        maxItemsField.widthAnchor.constraint(equalToConstant: 90).isActive = true
-        row.addArrangedSubview(maxItemsField)
+        maxItemsField.translatesAutoresizingMaskIntoConstraints = false
+        maxItemsField.widthAnchor.constraint(equalToConstant: 80).isActive = true
 
-        let saveButton = NSButton(title: "保存", target: self, action: #selector(saveMaxItems))
-        row.addArrangedSubview(saveButton)
-        stack.addArrangedSubview(row)
-
-        stack.addArrangedSubview(makeDescription("建议保留 500 条左右。降低上限后，旧的非收藏记录会按保留策略清理。"))
-
-        historyCountLabel.textColor = .secondaryLabelColor
-        historyCountLabel.font = .systemFont(ofSize: 12)
-        stack.addArrangedSubview(historyCountLabel)
-
-        return stack
-    }
-
-    private func makeShortcutPane() -> NSView {
-        let stack = makePaneStack()
-
-        stack.addArrangedSubview(makeSectionTitle("呼出历史窗口"))
-        stack.addArrangedSubview(makeDescription("默认呼出快捷键：Command + Shift + C"))
-
-        let shortcutRow = NSStackView()
-        shortcutRow.orientation = .horizontal
-        shortcutRow.spacing = 10
-        shortcutRow.alignment = .centerY
-        shortcutRow.addArrangedSubview(NSTextField(labelWithString: "自定义快捷键"))
-        shortcutRecorder.target = self
-        shortcutRecorder.action = #selector(startShortcutRecording)
-        shortcutRecorder.onShortcut = { [weak self] keyCode, modifiers in
-            self?.saveShortcut(keyCode: keyCode, modifiers: modifiers)
-        }
-        shortcutRow.addArrangedSubview(shortcutRecorder)
-        stack.addArrangedSubview(shortcutRow)
-
-        return stack
+        let section = SettingsSectionView()
+        historyCountRow = section.addRow(title: "最大历史条数", detail: "", accessory: maxItemsField)
+        page.addSection(section, header: "保留策略", footer: "建议保留 500 条左右（20 ~ 5000）。降低上限后，旧的非收藏记录会被清理，收藏不受影响。输入后按 Return 保存。")
+        return page
     }
 
     private func makePrivacyPane() -> NSView {
-        let stack = makePaneStack()
+        let page = SettingsPageView(title: "隐私")
+        page.addSection(
+            excludedSection, header: "排除 App",
+            footer: "被排除 App 中复制的内容不会进入剪贴板历史。适合密码管理器、银行、企业内网工具等敏感应用。"
+        )
 
-        stack.addArrangedSubview(makeSectionTitle("排除 App"))
-        stack.addArrangedSubview(makeDescription("被排除 App 中复制的内容不会进入剪贴板历史。适合密码管理器、银行、企业内网工具等敏感应用。"))
-
-        let privacyRow = NSStackView()
-        privacyRow.orientation = .horizontal
-        privacyRow.spacing = 10
-        privacyRow.alignment = .centerY
-        let excludeButton = NSButton(title: "选择要排除的 App...", target: self, action: #selector(chooseExcludedApp))
-        privacyRow.addArrangedSubview(excludeButton)
-        privacyRow.addArrangedSubview(excludedLabel)
-        stack.addArrangedSubview(privacyRow)
-
-        excludedListStack.orientation = .vertical
-        excludedListStack.spacing = 6
-        excludedListStack.alignment = .leading
-        excludedListStack.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
-        excludedListStack.translatesAutoresizingMaskIntoConstraints = false
-
-        excludedDocumentView.translatesAutoresizingMaskIntoConstraints = false
-        excludedDocumentView.addSubview(excludedListStack)
-
-        excludedScrollView.borderType = .lineBorder
-        excludedScrollView.hasVerticalScroller = true
-        excludedScrollView.autohidesScrollers = true
-        excludedScrollView.documentView = excludedDocumentView
-        excludedScrollView.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(excludedScrollView)
-
-        stack.addArrangedSubview(makeSeparator())
-        stack.addArrangedSubview(makeSectionTitle("隐私说明"))
-        stack.addArrangedSubview(makeDescription("日志不会记录剪贴板正文；可从菜单栏暂停记录或清空历史。"))
-
-        excludedScrollView.heightAnchor.constraint(equalToConstant: 160).isActive = true
-
-        NSLayoutConstraint.activate([
-            excludedDocumentView.widthAnchor.constraint(equalTo: excludedScrollView.contentView.widthAnchor),
-            excludedListStack.leadingAnchor.constraint(equalTo: excludedDocumentView.leadingAnchor, constant: 8),
-            excludedListStack.trailingAnchor.constraint(equalTo: excludedDocumentView.trailingAnchor, constant: -8),
-            excludedListStack.topAnchor.constraint(equalTo: excludedDocumentView.topAnchor),
-            excludedListStack.bottomAnchor.constraint(equalTo: excludedDocumentView.bottomAnchor),
-            excludedListStack.widthAnchor.constraint(equalTo: excludedDocumentView.widthAnchor, constant: -16),
-        ])
-
-        return stack
+        let notes = SettingsSectionView()
+        notes.addRow(title: "本地存储", detail: "剪贴板历史和翻译记录只保存在本机；日志不会记录剪贴板正文。", accessory: nil)
+        notes.addRow(title: "翻译内容", detail: "只有你主动翻译的文字会发送给设置中的翻译服务商。", accessory: nil)
+        page.addSection(notes, header: "隐私说明")
+        return page
     }
 
-    // MARK: - UI Helpers
-
-    private func makeSectionTitle(_ title: String) -> NSTextField {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
-        return label
+    private func makeShortcutPane() -> NSView {
+        let page = SettingsPageView(title: "快捷键")
+        let section = SettingsSectionView()
+        let rows: [(String, String, ShortcutRecorderButton, ShortcutKind)] = [
+            ("呼出剪贴板历史", "", historyShortcutRecorder, .history),
+            ("翻译选中文字", "读取当前 App 中选中的文字并立即翻译。", translateShortcutRecorder, .translateSelection),
+            ("显示翻译窗口", "只打开翻译窗口，查看上一次的翻译结果。", translatorShortcutRecorder, .showTranslator),
+        ]
+        for (title, detail, recorder, kind) in rows {
+            recorder.target = self
+            recorder.action = #selector(startShortcutRecording(_:))
+            recorder.onShortcut = { [weak self] keyCode, modifiers in
+                self?.saveShortcut(kind: kind, keyCode: keyCode, modifiers: modifiers)
+            }
+            section.addRow(title: title, detail: detail, accessory: recorder)
+        }
+        page.addSection(
+            section, header: "全局快捷键",
+            footer: "点击右侧按钮后按下新的组合键，需包含 ⌘、⌥、⌃、⇧ 中至少一个。翻译选中文字需要“辅助功能”权限。"
+        )
+        shortcutStatusLabel.textColor = .systemRed
+        page.addPlain(shortcutStatusLabel)
+        return page
     }
 
-    private func makeDescription(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.textColor = .secondaryLabelColor
-        label.font = .systemFont(ofSize: 12)
-        label.maximumNumberOfLines = 0
-        label.lineBreakMode = .byWordWrapping
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return label
-    }
+    private func makeGeneralPane() -> NSView {
+        let page = SettingsPageView(title: "通用设置")
 
-    private func makeSeparator() -> NSBox {
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        return separator
-    }
+        loginItemSwitch.target = self
+        loginItemSwitch.action = #selector(toggleLoginItem)
+        let startup = SettingsSectionView()
+        loginItemRow = startup.addRow(title: "开机自启动", detail: "", accessory: loginItemSwitch)
+        page.addSection(startup, header: "启动")
 
-    private func makeGroupStack() -> NSStackView {
-        let group = NSStackView()
-        group.orientation = .vertical
-        group.alignment = .leading
-        group.spacing = 12
-        group.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 0)
-        group.translatesAutoresizingMaskIntoConstraints = false
-        return group
-    }
-
-    private func addSettingRow(to group: NSStackView, title: String, detail: String, control: NSView) {
-        let row = makeSettingRow(title: title, detail: detail, control: control)
-        group.addArrangedSubview(row)
-        row.widthAnchor.constraint(equalTo: group.widthAnchor, constant: -(group.edgeInsets.left + group.edgeInsets.right)).isActive = true
-    }
-
-    private func makeSettingRow(title: String, detail: String, control: NSView) -> NSView {
-        let row = NSView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-
-        let titleLabel = makeSectionTitle(title)
-        let detailLabel = makeDescription(detail)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        control.translatesAutoresizingMaskIntoConstraints = false
-
-        row.addSubview(titleLabel)
-        row.addSubview(detailLabel)
-        row.addSubview(control)
-
-        NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: row.topAnchor),
-            titleLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -12),
-
-            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 3),
-            detailLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            detailLabel.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -12),
-            detailLabel.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-
-            control.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            control.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-        ])
-
-        return row
+        let app = SettingsSectionView()
+        app.addRow(title: "版本与更新", detail: AppVersion.displayText, accessory: SettingsForm.button("检查更新", target: self, action: #selector(checkForUpdates)))
+        app.addRow(title: "退出程序", detail: "停止后台记录并退出菜单栏进程。", accessory: SettingsForm.button("退出", target: self, action: #selector(quitApp)))
+        page.addSection(app, header: "应用")
+        return page
     }
 
     // MARK: - Refresh
 
     private func refresh() {
         maxItemsField.stringValue = "\(settings.maxHistoryItems)"
-        shortcutRecorder.title = shortcutDescription(keyCode: settings.hotKeyCode, modifiers: settings.hotKeyModifiers)
+        historyShortcutRecorder.combo = settings.historyHotKey
+        translateShortcutRecorder.combo = settings.translateSelectionHotKey
+        translatorShortcutRecorder.combo = settings.showTranslatorHotKey
         refreshLoginItemState()
         refreshExcludedList()
         let count = (try? store.count()) ?? 0
-        historyCountLabel.stringValue = "当前本地历史：\(count) 条"
+        historyCountRow?.setDetail("当前本地历史：\(count) 条")
     }
 
     private func refreshLoginItemState() {
         switch SMAppService.mainApp.status {
         case .enabled:
-            loginItemCheckbox.state = .on
-            loginItemCheckbox.toolTip = "CVAssistant 会在你登录 Mac 后自动启动"
-            loginItemStatusLabel.stringValue = "已开启。下次登录 Mac 后会自动启动。"
-            loginItemStatusLabel.textColor = .secondaryLabelColor
+            loginItemSwitch.state = .on
+            loginItemRow?.setDetail("已开启，登录 Mac 后自动启动并常驻菜单栏。")
         case .requiresApproval:
-            loginItemCheckbox.state = .off
-            loginItemCheckbox.toolTip = "需要在系统设置中批准 CVAssistant 登录项"
-            loginItemStatusLabel.stringValue = "需要在系统设置 > 通用 > 登录项中允许 CVAssistant。"
-            loginItemStatusLabel.textColor = .systemOrange
+            loginItemSwitch.state = .off
+            loginItemRow?.setDetail("需要在 系统设置 > 通用 > 登录项 中允许 CVAssistant。", color: .systemOrange)
         default:
-            loginItemCheckbox.state = .off
-            loginItemCheckbox.toolTip = "登录 Mac 后不自动启动 CVAssistant"
-            loginItemStatusLabel.stringValue = "未开启。"
-            loginItemStatusLabel.textColor = .secondaryLabelColor
+            loginItemSwitch.state = .off
+            loginItemRow?.setDetail("登录 Mac 后自动启动 CVAssistant。")
         }
     }
 
     private func refreshExcludedList() {
-        let excludedBundleIDs = settings.excludedBundleIDs
-        excludedLabel.stringValue = "已排除 \(excludedBundleIDs.count) 个 App"
-
-        for view in excludedListStack.arrangedSubviews {
-            excludedListStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
+        excludedSection.removeAllRows()
+        for bundleID in settings.excludedBundleIDs {
+            let remove = SettingsForm.button("移除", target: self, action: #selector(removeExcludedApp(_:)))
+            remove.controlSize = .small
+            remove.identifier = NSUserInterfaceItemIdentifier(bundleID)
+            let row = SettingsRowView(
+                title: displayName(forBundleID: bundleID), detail: bundleID,
+                accessory: remove, icon: appIcon(forBundleID: bundleID)
+            )
+            excludedSection.addRow(row)
         }
-
-        guard !excludedBundleIDs.isEmpty else {
-            let emptyLabel = NSTextField(labelWithString: "暂无排除 App")
-            emptyLabel.textColor = .secondaryLabelColor
-            emptyLabel.font = .systemFont(ofSize: 12)
-            excludedListStack.addArrangedSubview(emptyLabel)
-            updateExcludedDocumentSize()
-            return
-        }
-
-        for bundleID in excludedBundleIDs {
-            let row = NSStackView()
-            row.orientation = .horizontal
-            row.spacing = 8
-            row.alignment = .centerY
-            row.translatesAutoresizingMaskIntoConstraints = false
-
-            let label = NSTextField(labelWithString: "\(displayName(forBundleID: bundleID))（\(bundleID)）")
-            label.font = .systemFont(ofSize: 12)
-            label.lineBreakMode = .byTruncatingMiddle
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            row.addArrangedSubview(label)
-
-            let removeButton = NSButton(title: "移除", target: self, action: #selector(removeExcludedApp))
-            removeButton.identifier = NSUserInterfaceItemIdentifier(bundleID)
-            removeButton.controlSize = .small
-            removeButton.setContentHuggingPriority(.required, for: .horizontal)
-            removeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-            row.addArrangedSubview(removeButton)
-
-            excludedListStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: excludedListStack.widthAnchor).isActive = true
-        }
-        updateExcludedDocumentSize()
+        let count = settings.excludedBundleIDs.count
+        excludedSection.addRow(
+            title: count == 0 ? "暂无排除 App" : "已排除 \(count) 个 App",
+            accessory: SettingsForm.button("添加 App…", target: self, action: #selector(chooseExcludedApp))
+        )
     }
 
-    private func updateExcludedDocumentSize() {
-        excludedListStack.layoutSubtreeIfNeeded()
-        let width = max(1, excludedScrollView.contentView.bounds.width)
-        let height = max(120, excludedListStack.fittingSize.height + 12)
-        excludedDocumentView.frame = NSRect(x: 0, y: 0, width: width, height: height)
+    private func appIcon(forBundleID bundleID: String) -> NSImage? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return NSImage(systemSymbolName: "app", accessibilityDescription: nil)
+        }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        icon.size = NSSize(width: 24, height: 24)
+        return icon
     }
 
     // MARK: - Actions
@@ -529,11 +433,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc private func saveMaxItems() {
         let value = Int(maxItemsField.stringValue) ?? settings.maxHistoryItems
         settings.maxHistoryItems = value
-        maxItemsField.stringValue = "\(settings.maxHistoryItems)"
+        refresh()
     }
 
     @objc private func toggleLoginItem() {
-        let shouldEnable = loginItemCheckbox.state == .on
+        let shouldEnable = loginItemSwitch.state == .on
         do {
             if shouldEnable {
                 if SMAppService.mainApp.status == .requiresApproval {
@@ -579,19 +483,41 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         onCheckUpdates()
     }
 
-    @objc private func startShortcutRecording() {
-        shortcutRecorder.startRecording()
-        window?.makeFirstResponder(shortcutRecorder)
+    @objc private func startShortcutRecording(_ sender: ShortcutRecorderButton) {
+        refresh()
+        shortcutStatusLabel.stringValue = ""
+        sender.startRecording()
+        window?.makeFirstResponder(sender)
     }
 
-    private func saveShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
+    private func saveShortcut(kind: ShortcutKind, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
         let carbonModifiers = carbonModifierFlags(from: modifiers)
         guard carbonModifiers != 0 else {
+            shortcutStatusLabel.stringValue = "快捷键需要包含至少一个修饰键。"
             refresh()
             return
         }
-        settings.hotKeyCode = Int(keyCode)
-        settings.hotKeyModifiers = Int(carbonModifiers)
+        let combo = HotKeyCombo(keyCode: Int(keyCode), modifiers: Int(carbonModifiers))
+        let others: [ShortcutKind: HotKeyCombo] = [
+            .history: settings.historyHotKey,
+            .translateSelection: settings.translateSelectionHotKey,
+            .showTranslator: settings.showTranslatorHotKey,
+        ].filter { $0.key != kind }
+        guard !others.values.contains(combo) else {
+            shortcutStatusLabel.stringValue = "\(shortcutDescription(combo)) 已被其它功能使用。"
+            refresh()
+            return
+        }
+
+        switch kind {
+        case .history:
+            settings.hotKeyCode = combo.keyCode
+            settings.hotKeyModifiers = combo.modifiers
+        case .translateSelection:
+            settings.translateSelectionHotKey = combo
+        case .showTranslator:
+            settings.showTranslatorHotKey = combo
+        }
         NotificationCenter.default.post(name: .cvAssistantHotKeyChanged, object: nil)
         refresh()
     }
@@ -654,6 +580,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         return fallbackURL.deletingPathExtension().lastPathComponent
     }
 
+    private func shortcutDescription(_ combo: HotKeyCombo) -> String {
+        shortcutDescription(keyCode: combo.keyCode, modifiers: combo.modifiers)
+    }
+
     private func shortcutDescription(keyCode: Int, modifiers: Int) -> String {
         var parts: [String] = []
         if modifiers & Int(cmdKey) != 0 { parts.append("Command") }
@@ -674,10 +604,76 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     private func keyName(for keyCode: Int) -> String {
-        Self.keyNames[keyCode] ?? "Key \(keyCode)"
+        ShortcutKeyNames.name(for: keyCode)
+    }
+}
+
+/// 显示快捷键（⌃⌥⇧⌘ + 键名），点击后录入新的组合键。
+private final class ShortcutRecorderButton: NSButton {
+    var onShortcut: ((UInt16, NSEvent.ModifierFlags) -> Void)?
+    var combo: HotKeyCombo? {
+        didSet { if !recording { updateTitle() } }
+    }
+    private var recording = false
+
+    init() {
+        super.init(frame: .zero)
+        bezelStyle = .rounded
+        font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 160).isActive = true
     }
 
-    private static let keyNames: [Int: String] = [
+    required init?(coder: NSCoder) { nil }
+
+    func startRecording() {
+        recording = true
+        title = "请按快捷键…"
+        contentTintColor = .controlAccentColor
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        guard recording else {
+            super.keyDown(with: event)
+            return
+        }
+        recording = false
+        contentTintColor = nil
+        if event.keyCode == 53 {
+            updateTitle()
+            return
+        }
+        onShortcut?(event.keyCode, event.modifierFlags)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if recording {
+            recording = false
+            contentTintColor = nil
+            updateTitle()
+        }
+        return super.resignFirstResponder()
+    }
+
+    private func updateTitle() {
+        guard let combo else { title = "未设置"; return }
+        var symbols = ""
+        if combo.modifiers & Int(controlKey) != 0 { symbols += "⌃" }
+        if combo.modifiers & Int(optionKey) != 0 { symbols += "⌥" }
+        if combo.modifiers & Int(shiftKey) != 0 { symbols += "⇧" }
+        if combo.modifiers & Int(cmdKey) != 0 { symbols += "⌘" }
+        title = symbols + " " + (ShortcutKeyNames.name(for: combo.keyCode))
+    }
+}
+
+enum ShortcutKeyNames {
+    static func name(for keyCode: Int) -> String {
+        names[keyCode] ?? "Key \(keyCode)"
+    }
+
+    private static let names: [Int: String] = [
         Int(kVK_ANSI_A): "A",
         Int(kVK_ANSI_B): "B",
         Int(kVK_ANSI_C): "C",
@@ -704,26 +700,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         Int(kVK_ANSI_X): "X",
         Int(kVK_ANSI_Y): "Y",
         Int(kVK_ANSI_Z): "Z",
+        Int(kVK_ANSI_0): "0", Int(kVK_ANSI_1): "1", Int(kVK_ANSI_2): "2", Int(kVK_ANSI_3): "3",
+        Int(kVK_ANSI_4): "4", Int(kVK_ANSI_5): "5", Int(kVK_ANSI_6): "6", Int(kVK_ANSI_7): "7",
+        Int(kVK_ANSI_8): "8", Int(kVK_ANSI_9): "9", Int(kVK_Space): "Space", Int(kVK_Return): "↩",
+        Int(kVK_ANSI_Comma): ",", Int(kVK_ANSI_Period): ".", Int(kVK_ANSI_Slash): "/",
+        Int(kVK_ANSI_Semicolon): ";", Int(kVK_ANSI_Quote): "'", Int(kVK_ANSI_LeftBracket): "[",
+        Int(kVK_ANSI_RightBracket): "]", Int(kVK_ANSI_Minus): "-", Int(kVK_ANSI_Equal): "=",
+        Int(kVK_ANSI_Grave): "`", Int(kVK_ANSI_Backslash): "\\",
     ]
-}
-
-private final class ShortcutRecorderButton: NSButton {
-    var onShortcut: ((UInt16, NSEvent.ModifierFlags) -> Void)?
-    private var recording = false
-
-    func startRecording() {
-        recording = true
-        title = "请按新的快捷键..."
-    }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func keyDown(with event: NSEvent) {
-        guard recording else {
-            super.keyDown(with: event)
-            return
-        }
-        recording = false
-        onShortcut?(event.keyCode, event.modifierFlags)
-    }
 }

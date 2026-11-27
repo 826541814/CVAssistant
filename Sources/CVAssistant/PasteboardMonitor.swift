@@ -9,6 +9,7 @@ final class PasteboardMonitor: @unchecked Sendable {
     private var timer: Timer?
     private var lastChangeCount: Int
     private var suppressedHash: String?
+    private var suspendCount = 0
 
     init(
         pasteboard: NSPasteboard = .general,
@@ -44,7 +45,22 @@ final class PasteboardMonitor: @unchecked Sendable {
         timer = nil
     }
 
+    /// 暂停记录（可嵌套）。恢复时跳过暂停期间发生的所有剪贴板变化。
+    func suspend() {
+        suspendCount += 1
+    }
+
+    func resume() {
+        suspendCount = max(0, suspendCount - 1)
+        if suspendCount == 0 {
+            lastChangeCount = pasteboard.changeCount
+        }
+    }
+
     private func poll() {
+        guard suspendCount == 0 else {
+            return
+        }
         guard !settings.isRecordingPaused else {
             lastChangeCount = pasteboard.changeCount
             return
@@ -54,14 +70,37 @@ final class PasteboardMonitor: @unchecked Sendable {
         }
         lastChangeCount = pasteboard.changeCount
 
-        let app = NSWorkspace.shared.frontmostApplication
-        guard !settings.isExcluded(bundleID: app?.bundleIdentifier) else {
+        // 带“不要记录”标记的内容（剪贴板同步、远程控制、密码管理器等）直接跳过。
+        let types = (pasteboard.types ?? []).map(\.rawValue)
+        guard !ClipboardFilter.containsIgnoredMarker(types) else {
             return
         }
-        let sourceAppName = app?.localizedName
-        let sourceAppBundleID = app?.bundleIdentifier
 
-        if let fileURLs = fileURLsFromPasteboard(), !fileURLs.isEmpty {
+        // 排除名单同时检查前台 App 和剪贴板声明的写入方：后台程序写入时前台往往是别的 App。
+        let app = NSWorkspace.shared.frontmostApplication
+        let declaredSource = ClipboardFilter.declaredSourceBundleID(
+            pasteboard.string(forType: NSPasteboard.PasteboardType(ClipboardFilter.sourceType))
+        )
+        guard !settings.isExcluded(bundleID: app?.bundleIdentifier),
+              !settings.isExcluded(bundleID: declaredSource)
+        else {
+            return
+        }
+        let declaredSourceApp = declaredSource.flatMap { bundleID in
+            NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == bundleID }
+        }
+        let sourceAppName = declaredSource == nil ? app?.localizedName : (declaredSourceApp?.localizedName ?? declaredSource)
+        let sourceAppBundleID = declaredSource ?? app?.bundleIdentifier
+
+        if let pasteboardURLs = fileURLsFromPasteboard(), !pasteboardURLs.isEmpty {
+            // 全是临时目录下的隐藏文件（例如向日葵的 /tmp/.N-sunloginclient...）：不记录，也不退回记录路径文字。
+            guard !ClipboardFilter.shouldIgnoreFiles(paths: pasteboardURLs.map { $0.standardizedFileURL.path }) else {
+                return
+            }
+            // 混在正常文件里的临时隐藏文件也去掉。
+            let fileURLs = pasteboardURLs.filter {
+                !ClipboardFilter.isTemporaryHiddenFile(path: $0.standardizedFileURL.path)
+            }
             let paths = fileURLs.map { $0.standardizedFileURL.path }
             let hash = ClipboardNormalizer.hash(forFilePaths: paths)
             if hash == suppressedHash {

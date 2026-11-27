@@ -23,6 +23,8 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
     public let isFavorite: Bool
     public let isPinned: Bool
     public let favoriteOrder: Int
+    /// 所属收藏分组；nil 表示未分组。
+    public let favoriteGroupID: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -38,7 +40,8 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
         useCount: Int = 0,
         isFavorite: Bool = false,
         isPinned: Bool = false,
-        favoriteOrder: Int = 0
+        favoriteOrder: Int = 0,
+        favoriteGroupID: String? = nil
     ) {
         self.id = id
         self.contentType = contentType
@@ -54,6 +57,7 @@ public struct ClipboardItem: Identifiable, Equatable, Sendable {
         self.isFavorite = isFavorite
         self.isPinned = isPinned
         self.favoriteOrder = favoriteOrder
+        self.favoriteGroupID = favoriteGroupID
     }
 }
 

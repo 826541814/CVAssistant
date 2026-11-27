@@ -40,5 +40,34 @@ hdiutil create \
   -format UDZO \
   "$DMG_FILE"
 
-hdiutil verify "$DMG_FILE"
+# 刚生成的 DMG 偶尔仍被 diskimages 挂着，verify 会报“资源暂时不可用”。
+# 校验前卸载该文件残留的挂载（只处理本 DMG），失败则稍等重试。
+detach_leftovers() {
+  hdiutil info -plist | /usr/bin/python3 -c '
+import plistlib, sys
+target = sys.argv[1]
+for image in plistlib.loads(sys.stdin.buffer.read()).get("images", []):
+    if image.get("image-path") == target:
+        entities = image.get("system-entities", [])
+        if entities:
+            print(entities[0]["dev-entry"])
+' "$DMG_FILE" | while read -r device; do
+    hdiutil detach "$device" -force -quiet || true
+  done
+}
+
+verified=0
+for attempt in 1 2 3 4 5; do
+  detach_leftovers
+  if hdiutil verify "$DMG_FILE"; then
+    verified=1
+    break
+  fi
+  echo "DMG 校验失败，${attempt} 秒后重试…"
+  sleep "$attempt"
+done
+if [[ "$verified" != "1" ]]; then
+  echo "DMG 校验失败：$DMG_FILE"
+  exit 1
+fi
 echo "DMG：$DMG_FILE"

@@ -5,6 +5,8 @@ public enum HistoryStoreError: Error, LocalizedError {
     case openFailed(String)
     case prepareFailed(String)
     case stepFailed(String)
+    case invalidGroupName
+    case groupNotFound
 
     public var errorDescription: String? {
         switch self {
@@ -14,6 +16,10 @@ public enum HistoryStoreError: Error, LocalizedError {
             "准备数据库语句失败：\(message)"
         case .stepFailed(let message):
             "执行数据库语句失败：\(message)"
+        case .invalidGroupName:
+            "分组名称不能为空。"
+        case .groupNotFound:
+            "分组不存在或已被删除。"
         }
     }
 }
@@ -183,8 +189,8 @@ public final class HistoryStore: @unchecked Sendable {
                 INSERT INTO clipboard_items (
                   id, content_type, preview_text, full_text, source_app_name,
                   source_app_bundle_id, content_hash, created_at, use_count,
-                  is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order, favorite_group_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     item.id,
@@ -200,7 +206,8 @@ public final class HistoryStore: @unchecked Sendable {
                     item.isPinned ? 1 : 0,
                     item.metadataJSON,
                     item.thumbnailPath,
-                    item.favoriteOrder
+                    item.favoriteOrder,
+                    item.favoriteGroupID
                 ]
             )
             try trim(to: maxItems)
@@ -211,6 +218,7 @@ public final class HistoryStore: @unchecked Sendable {
     public func query(
         searchText: String? = nil,
         favoritesOnly: Bool = false,
+        favoriteGroup: FavoriteGroupFilter = .all,
         limit: Int = 500
     ) throws -> [ClipboardItem] {
         try queue.sync {
@@ -218,29 +226,43 @@ public final class HistoryStore: @unchecked Sendable {
             let order = favoritesOnly
                 ? "is_pinned DESC, favorite_order DESC, created_at DESC"
                 : "is_pinned DESC, created_at DESC"
+            var conditions: [String] = []
+            var groupValues: [Any?] = []
+            if favoritesOnly {
+                conditions.append("is_favorite = 1")
+                switch favoriteGroup {
+                case .all:
+                    break
+                case .ungrouped:
+                    conditions.append("favorite_group_id IS NULL")
+                case .group(let id):
+                    conditions.append("favorite_group_id = ?")
+                    groupValues.append(id)
+                }
+            }
             if trimmed.isEmpty {
-                let favoriteFilter = favoritesOnly ? "WHERE is_favorite = 1" : ""
+                let favoriteFilter = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
                 return try fetch(
                     """
                     SELECT id, content_type, preview_text, full_text, source_app_name,
                            source_app_bundle_id, content_hash, created_at, use_count,
-                           is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
+                           is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order, favorite_group_id
                     FROM clipboard_items
                     \(favoriteFilter)
                     ORDER BY \(order)
                     LIMIT ?
                     """,
-                    [limit]
+                    groupValues + [limit]
                 )
             }
 
             let pattern = "%\(trimmed)%"
-            let favoriteFilter = favoritesOnly ? "AND is_favorite = 1" : ""
+            let favoriteFilter = conditions.isEmpty ? "" : "AND " + conditions.joined(separator: " AND ")
             return try fetch(
                 """
                 SELECT id, content_type, preview_text, full_text, source_app_name,
                        source_app_bundle_id, content_hash, created_at, use_count,
-                       is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
+                       is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order, favorite_group_id
                 FROM clipboard_items
                 WHERE (
                     preview_text LIKE ? ESCAPE '\\'
@@ -251,7 +273,7 @@ public final class HistoryStore: @unchecked Sendable {
                 ORDER BY \(order)
                 LIMIT ?
                 """,
-                [pattern, pattern, pattern, limit]
+                [pattern, pattern, pattern] + groupValues + [limit]
             )
         }
     }
@@ -273,8 +295,8 @@ public final class HistoryStore: @unchecked Sendable {
                 INSERT OR REPLACE INTO clipboard_items (
                   id, content_type, preview_text, full_text, source_app_name,
                   source_app_bundle_id, content_hash, created_at, use_count,
-                  is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order, favorite_group_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     item.id,
@@ -290,7 +312,8 @@ public final class HistoryStore: @unchecked Sendable {
                     item.isPinned ? 1 : 0,
                     item.metadataJSON,
                     item.thumbnailPath,
-                    item.favoriteOrder
+                    item.favoriteOrder,
+                    item.favoriteGroupID
                 ]
             )
         }
@@ -333,7 +356,7 @@ public final class HistoryStore: @unchecked Sendable {
                 )
             } else {
                 try execute(
-                    "UPDATE clipboard_items SET is_favorite = 0, is_pinned = 0, favorite_order = 0 WHERE id = ?",
+                    "UPDATE clipboard_items SET is_favorite = 0, is_pinned = 0, favorite_order = 0, favorite_group_id = NULL WHERE id = ?",
                     [id]
                 )
             }
@@ -361,12 +384,15 @@ public final class HistoryStore: @unchecked Sendable {
 
     public func reorderFavorites(ids: [String]) throws {
         try queue.sync {
+            // 只重排传入的这些收藏：复用它们原有的排序值，不影响其它分组里收藏的相对顺序。
+            let slots = try favoriteOrders(ids: ids).sorted(by: >)
             try execute("BEGIN IMMEDIATE", [])
             do {
                 for (index, id) in ids.enumerated() {
+                    let slot = slots.count == ids.count ? slots[index] : ids.count - index
                     try execute(
                         "UPDATE clipboard_items SET favorite_order = ? WHERE id = ? AND is_favorite = 1",
-                        [ids.count - index, id]
+                        [slot, id]
                     )
                 }
                 try execute("COMMIT", [])
@@ -375,6 +401,100 @@ public final class HistoryStore: @unchecked Sendable {
                 throw error
             }
         }
+    }
+
+    // MARK: - Favorite groups
+
+    public func favoriteGroups() throws -> [FavoriteGroup] {
+        try queue.sync { try fetchGroups() }
+    }
+
+    @discardableResult
+    public func createFavoriteGroup(name: String) throws -> FavoriteGroup {
+        guard let name = FavoriteGroup.normalizedName(name) else { throw HistoryStoreError.invalidGroupName }
+        return try queue.sync {
+            let nextOrder = (try fetchGroups().map(\.sortOrder).max() ?? 0) + 1
+            let group = FavoriteGroup(name: name, sortOrder: nextOrder)
+            try execute(
+                "INSERT INTO favorite_groups (id, name, sort_order, created_at) VALUES (?, ?, ?, ?)",
+                [group.id, group.name, group.sortOrder, Date().timeIntervalSince1970]
+            )
+            return group
+        }
+    }
+
+    public func renameFavoriteGroup(id: String, name: String) throws {
+        guard let name = FavoriteGroup.normalizedName(name) else { throw HistoryStoreError.invalidGroupName }
+        try queue.sync {
+            try execute("UPDATE favorite_groups SET name = ? WHERE id = ?", [name, id])
+        }
+    }
+
+    /// 删除分组；组内收藏保留，变为未分组。
+    public func deleteFavoriteGroup(id: String) throws {
+        try queue.sync {
+            try execute("BEGIN IMMEDIATE", [])
+            do {
+                try execute("UPDATE clipboard_items SET favorite_group_id = NULL WHERE favorite_group_id = ?", [id])
+                try execute("DELETE FROM favorite_groups WHERE id = ?", [id])
+                try execute("COMMIT", [])
+            } catch {
+                try? execute("ROLLBACK", [])
+                throw error
+            }
+        }
+    }
+
+    /// 把条目移到分组（nil 为未分组）。未收藏的条目会同时被收藏，并排到最前面。
+    public func moveToFavoriteGroup(id: String, groupID: String?) throws {
+        try queue.sync {
+            if let groupID, try !fetchGroups().contains(where: { $0.id == groupID }) {
+                throw HistoryStoreError.groupNotFound
+            }
+            try execute(
+                """
+                UPDATE clipboard_items
+                SET is_favorite = 1,
+                    favorite_group_id = ?,
+                    favorite_order = (
+                      SELECT COALESCE(MAX(favorite_order), 0) + 1
+                      FROM clipboard_items
+                      WHERE is_favorite = 1
+                    )
+                WHERE id = ?
+                """,
+                [groupID, id]
+            )
+        }
+    }
+
+    private func fetchGroups() throws -> [FavoriteGroup] {
+        var statement: OpaquePointer?
+        try prepare("SELECT id, name, sort_order FROM favorite_groups ORDER BY sort_order ASC, created_at ASC", &statement)
+        defer { sqlite3_finalize(statement) }
+        var groups: [FavoriteGroup] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let id = columnString(statement, 0), let name = columnString(statement, 1) else { continue }
+            groups.append(FavoriteGroup(id: id, name: name, sortOrder: Int(sqlite3_column_int(statement, 2))))
+        }
+        return groups
+    }
+
+    private func favoriteOrders(ids: [String]) throws -> [Int] {
+        guard !ids.isEmpty else { return [] }
+        var statement: OpaquePointer?
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+        try prepare(
+            "SELECT favorite_order FROM clipboard_items WHERE is_favorite = 1 AND id IN (\(placeholders))",
+            &statement
+        )
+        defer { sqlite3_finalize(statement) }
+        try bind(ids, to: statement)
+        var orders: [Int] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            orders.append(Int(sqlite3_column_int(statement, 0)))
+        }
+        return orders
     }
 
     public func incrementUseCount(id: String) throws {
@@ -420,6 +540,18 @@ public final class HistoryStore: @unchecked Sendable {
         try addColumnIfMissing(name: "metadata_json", definition: "metadata_json TEXT")
         try addColumnIfMissing(name: "thumbnail_path", definition: "thumbnail_path TEXT")
         try addColumnIfMissing(name: "favorite_order", definition: "favorite_order INTEGER NOT NULL DEFAULT 0")
+        try addColumnIfMissing(name: "favorite_group_id", definition: "favorite_group_id TEXT")
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS favorite_groups (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              sort_order INTEGER NOT NULL DEFAULT 0,
+              created_at REAL NOT NULL
+            );
+            """,
+            []
+        )
         try execute(
             "CREATE INDEX IF NOT EXISTS idx_clipboard_items_created_at ON clipboard_items(created_at DESC)",
             []
@@ -523,7 +655,8 @@ public final class HistoryStore: @unchecked Sendable {
                 useCount: Int(sqlite3_column_int(statement, 8)),
                 isFavorite: sqlite3_column_int(statement, 9) == 1,
                 isPinned: sqlite3_column_int(statement, 10) == 1,
-                favoriteOrder: Int(sqlite3_column_int(statement, 13))
+                favoriteOrder: Int(sqlite3_column_int(statement, 13)),
+                favoriteGroupID: columnString(statement, 14)
             ))
         }
         return items
@@ -581,7 +714,7 @@ public final class HistoryStore: @unchecked Sendable {
     private static let baseSelectSQL = """
     SELECT id, content_type, preview_text, full_text, source_app_name,
            source_app_bundle_id, content_hash, created_at, use_count,
-           is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order
+           is_favorite, is_pinned, metadata_json, thumbnail_path, favorite_order, favorite_group_id
     FROM clipboard_items
     """
 

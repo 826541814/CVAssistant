@@ -5,24 +5,43 @@ import CVAssistantCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings()
+    private let translationSettings = TranslationSettings()
     private let singleInstanceCoordinator = SingleInstanceCoordinator()
     private var store: HistoryStore!
     private var monitor: PasteboardMonitor!
     private var historyWindowController: HistoryWindowController!
     private var settingsWindowController: SettingsWindowController!
-    private var hotKey: GlobalHotKey?
+    private var translatorWindowController: TranslatorWindowController!
+    private var hotKeys: [GlobalHotKey] = []
     private var statusItem: NSStatusItem!
     private var windowShortcutMonitor: Any?
     private let updateChecker = UpdateChecker()
     private var isCheckingForUpdates = false
+    private var bundleReplacementWatcher: BundleReplacementWatcher?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard singleInstanceCoordinator.acquire() else {
+        if singleInstanceCoordinator.acquire() {
+            startApp()
+            return
+        }
+        // 已有实例在运行。如果它来自覆盖安装前的旧文件，让它退出并由当前进程接管；否则只唤起它。
+        guard singleInstanceCoordinator.shouldTakeOverRunningInstance() else {
             singleInstanceCoordinator.requestActivationOfRunningInstance()
             NSApp.terminate(nil)
             return
         }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if await singleInstanceCoordinator.takeOverRunningInstance() {
+                startApp()
+            } else {
+                singleInstanceCoordinator.requestActivationOfRunningInstance()
+                NSApp.terminate(nil)
+            }
+        }
+    }
 
+    private func startApp() {
         do {
             store = try HistoryStore()
         } catch {
@@ -32,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         settingsWindowController = SettingsWindowController(
             settings: settings,
+            translationSettings: translationSettings,
             store: store,
             onCheckUpdates: { [weak self] in self?.checkForUpdates() },
             onQuit: { [weak self] in self?.quit() }
@@ -41,10 +61,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         monitor = PasteboardMonitor(store: store, settings: settings)
         monitor.start()
+        translatorWindowController = TranslatorWindowController(
+            translationSettings: translationSettings,
+            historyStore: TranslationHistoryStore(),
+            readSelection: { [weak self] in await self?.readSelectedText() },
+            writeToPasteboardWithoutRecording: { [weak self] text in self?.writeToPasteboardWithoutRecording(text) },
+            onOpenSettings: { [weak self] in self?.showSettings(page: .translation) }
+        )
+        historyWindowController.onTranslate = { [weak self] text in
+            self?.translatorWindowController.translate(text: text)
+        }
         configureStatusItem()
+        MainMenuBuilder.install()
         configureHotKey()
         installWindowShortcutMonitor()
         installSingleInstanceActivationObserver()
+        bundleReplacementWatcher = BundleReplacementWatcher()
+        bundleReplacementWatcher?.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -75,9 +108,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func rebuildMenu() {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "显示剪贴板历史", action: #selector(showHistory), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "翻译选中文字", action: #selector(translateSelection), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "显示翻译窗口", action: #selector(showTranslator), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: settings.isRecordingPaused ? "恢复记录" : "暂停记录", action: #selector(toggleRecording), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "设置...", action: #selector(showSettings), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "设置...", action: #selector(showSettingsFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "检查更新...", action: #selector(checkForUpdates), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "清空历史...", action: #selector(clearHistory), keyEquivalent: ""))
         menu.addItem(.separator())
@@ -87,16 +122,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func configureHotKey() {
-        hotKey = GlobalHotKey(keyCode: UInt32(settings.hotKeyCode), modifiers: UInt32(settings.hotKeyModifiers)) { [weak self] in
-            self?.showHistory()
-        }
-        hotKey?.register()
+        registerHotKeys()
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(reloadHotKey),
             name: .cvAssistantHotKeyChanged,
             object: nil
         )
+    }
+
+    private func registerHotKeys() {
+        hotKeys.forEach { $0.unregister() }
+        let bindings: [(HotKeyCombo, () -> Void)] = [
+            (settings.historyHotKey, { [weak self] in self?.showHistory() }),
+            (settings.translateSelectionHotKey, { [weak self] in self?.translateSelection() }),
+            (settings.showTranslatorHotKey, { [weak self] in self?.showTranslator() })
+        ]
+        hotKeys = bindings.map { combo, action in
+            let hotKey = GlobalHotKey(keyCode: UInt32(combo.keyCode), modifiers: UInt32(combo.modifiers), action: action)
+            hotKey.register()
+            return hotKey
+        }
     }
 
     private func installSingleInstanceActivationObserver() {
@@ -124,11 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func reloadHotKey() {
-        hotKey?.unregister()
-        hotKey = GlobalHotKey(keyCode: UInt32(settings.hotKeyCode), modifiers: UInt32(settings.hotKeyModifiers)) { [weak self] in
-            self?.showHistory()
-        }
-        hotKey?.register()
+        registerHotKeys()
     }
 
     @objc private func handleActivationRequest(_ notification: Notification) {
@@ -141,9 +183,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         historyWindowController.refreshAndFocus()
     }
 
-    @objc private func showSettings() {
+    @objc private func showSettingsFromMenu() {
+        showSettings()
+    }
+
+    private func showSettings() {
         settingsWindowController.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func showSettings(page: SettingsWindowController.Page) {
+        settingsWindowController.select(page: page)
+        showSettings()
+    }
+
+    @objc private func translateSelection() {
+        // 读取选中文字需要辅助功能权限；未授权时弹出系统提示，窗口仍会打开供手动输入。
+        _ = PasteSimulator.isTrusted(prompt: true)
+        translatorWindowController.translateSelection()
+    }
+
+    @objc private func showTranslator() {
+        translatorWindowController.showLastResult()
+    }
+
+    /// 翻译窗口复制/插入的内容不进入剪贴板历史。
+    private func writeToPasteboardWithoutRecording(_ text: String) {
+        monitor.suspend()
+        defer { monitor.resume() }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func readSelectedText() async -> String? {
+        guard PasteSimulator.isTrusted(prompt: false) else { return nil }
+        return await SelectionReader.readSelectedText(
+            suspendRecording: { [weak self] in self?.monitor.suspend() },
+            resumeRecording: { [weak self] in self?.monitor.resume() }
+        )
     }
 
     @objc private func toggleRecording() {

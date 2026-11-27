@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 
-/// 向当前前台 App 模拟 Command+V。需要“辅助功能”权限。
+/// 向当前前台 App 模拟 Command+按键。需要“辅助功能”权限。
 @MainActor
 enum PasteSimulator {
     /// 面板隐藏后，等待目标 App 窗口重新成为 key window 再发送按键。
@@ -20,19 +20,23 @@ enum PasteSimulator {
     /// 延迟发送 Command+V 到当前拥有键盘焦点的 App。
     static func pasteToFrontmostApp() {
         DispatchQueue.main.asyncAfter(deadline: .now() + pasteDelay) {
-            postCommandV()
+            postCommand(keyCode: CGKeyCode(kVK_ANSI_V))
         }
     }
 
-    private static func postCommandV() {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        // 发送期间屏蔽本机键盘/鼠标事件干扰，避免用户按住的修饰键混入。
+    /// 立即发送 Command+C，让前台 App 把选中内容写入剪贴板。
+    static func copyFromFrontmostApp() {
+        postCommand(keyCode: CGKeyCode(kVK_ANSI_C))
+    }
+
+    private static func postCommand(keyCode: CGKeyCode) {
+        // privateState：不继承用户此刻按住的修饰键（例如触发快捷键时的 Option），只带 Command。
+        let source = CGEventSource(stateID: .privateState)
         source?.setLocalEventsFilterDuringSuppressionState(
             [.permitLocalMouseEvents, .permitSystemDefinedEvents],
             state: .eventSuppressionStateSuppressionInterval
         )
 
-        let keyCode = CGKeyCode(kVK_ANSI_V)
         let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
         let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
         keyDown?.flags = .maskCommand

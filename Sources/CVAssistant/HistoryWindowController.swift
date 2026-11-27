@@ -7,6 +7,8 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     private let store: HistoryStore
     private let settings: AppSettings
     private let onSettings: () -> Void
+    /// 点击文本条目的翻译按钮时调用，参数是条目全文。
+    var onTranslate: ((String) -> Void)?
     private var items: [ClipboardItem] = []
     private enum FilterMode: Int {
         case all = 0
@@ -50,6 +52,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         }
     }
     private var filterMode: FilterMode = .all
+    private var favoriteGroupFilter: FavoriteGroupFilter = .all
+    private var favoriteGroups: [FavoriteGroup] = []
+    private lazy var groupBar = FavoriteGroupBar(dragType: Self.favoriteDragType)
     private var contentFilterMode: ContentFilterMode = .all
 
     private let searchField = NSSearchField()
@@ -66,7 +71,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         self.settings = settings
         self.onSettings = onSettings
 
-        let window = HistoryPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 440))
+        let window = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 440))
         window.title = "剪贴板历史"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -87,7 +92,10 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     func refreshAndFocus() {
+        // 兜底：即使隐藏时没处理到，打开时也按偏好设置重置一次。
+        applyResetPreferences()
         reload()
+        scrollToTop()
         window?.makeKeyAndOrderFront(nil)
         window?.makeFirstResponder(searchField)
     }
@@ -137,6 +145,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         titleBar.addSubview(statusLabel)
         root.addArrangedSubview(titleBar)
+        configureGroupBar()
+        root.addArrangedSubview(groupBar)
+        groupBar.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
 
         let scrollView = NSScrollView()
         scrollView.borderType = .noBorder
@@ -151,7 +162,9 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.setDraggingSourceOperationMask(.move, forLocal: true)
         tableView.doubleAction = #selector(pasteClickedItemAction)
         tableView.target = self
-        tableView.onReturn = { [weak self] in self?.copySelectedItem(shouldClose: true) }
+        tableView.onReturn = { [weak self] in self?.pasteSelectedItem() }
+        tableView.onTab = { [weak self] in self?.toggleFilterMode() }
+        tableView.groupMenuItems = { [weak self] in self?.moveToGroupMenuItem() }
         tableView.onCopy = { [weak self] in self?.copySelectedItem(shouldClose: false) }
         tableView.onDelete = { [weak self] in self?.deleteSelectedItem() }
         tableView.onUndoDelete = { [weak self] in self?.undoDeleteSelectedItem() }
@@ -159,6 +172,11 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         tableView.onOpenLink = { [weak self] in self?.openSelectedItemLink() }
         tableView.onCopyLink = { [weak self] in self?.copySelectedItemLink() }
         tableView.hasLinkActions = { [weak self] in self?.selectedItemLinks.isEmpty == false }
+        tableView.canTranslate = { [weak self] in self?.selectedItem?.contentType == .plainText }
+        tableView.onTranslate = { [weak self] in
+            guard let item = self?.selectedItem else { return }
+            self?.translate(item)
+        }
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("item"))
         column.resizingMask = .autoresizingMask
@@ -238,8 +256,37 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     }
 
     /// 浮动面板失去键盘焦点（用户点回其它 App）时自动隐藏，避免一直盖在其它窗口上。
+    /// 面板失去焦点时隐藏，并按“偏好设置”重置搜索、标签和分组。
+    /// 粘贴、Esc、点到其它 App、打开设置等所有隐藏方式都会走到这里。
     func windowDidResignKey(_ notification: Notification) {
         window?.orderOut(nil)
+        if applyResetPreferences() {
+            reload()
+            scrollToTop()
+        }
+    }
+
+    /// 按偏好设置重置窗口状态；有任何改变时返回 true。
+    @discardableResult
+    private func applyResetPreferences() -> Bool {
+        var changed = false
+        if settings.clearsSearchOnHide, !searchField.stringValue.isEmpty {
+            searchField.stringValue = ""
+            changed = true
+        }
+        if settings.resetsFavoriteGroupOnHide, favoriteGroupFilter != .all {
+            favoriteGroupFilter = .all
+            changed = true
+        }
+        if settings.resetsFilterModeOnHide, filterMode != .all {
+            filterMode = .all
+            filterControl.selectedSegment = FilterMode.all.rawValue
+            changed = true
+        }
+        if changed {
+            refreshGroupBar()
+        }
+        return changed
     }
 
     private func updateCompactChrome() {
@@ -252,8 +299,61 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
         WindowFrameStore.save(window, named: Self.frameStoreName)
     }
 
+    /// 搜索框获得焦点时也能用键盘操作列表：↑↓ 移动选中，Return 复制并关闭，Esc 先清空搜索再关闭。
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.moveUp(_:)):
+            moveSelection(by: -1)
+        case #selector(NSResponder.moveDown(_:)):
+            moveSelection(by: 1)
+        case #selector(NSResponder.moveToBeginningOfDocument(_:)), #selector(NSResponder.scrollToBeginningOfDocument(_:)):
+            selectRow(0)
+        case #selector(NSResponder.moveToEndOfDocument(_:)), #selector(NSResponder.scrollToEndOfDocument(_:)):
+            selectRow(items.count - 1)
+        case #selector(NSResponder.scrollPageUp(_:)), #selector(NSResponder.pageUp(_:)):
+            moveSelection(by: -visibleRowCount)
+        case #selector(NSResponder.scrollPageDown(_:)), #selector(NSResponder.pageDown(_:)):
+            moveSelection(by: visibleRowCount)
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            toggleFilterMode()
+        case #selector(NSResponder.insertNewline(_:)):
+            pasteSelectedItem()
+        case #selector(NSResponder.cancelOperation(_:)):
+            guard searchField.stringValue.isEmpty else { return false }
+            window?.orderOut(nil)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private var visibleRowCount: Int {
+        max(1, tableView.rows(in: tableView.visibleRect).length - 1)
+    }
+
+    private func moveSelection(by delta: Int) {
+        guard !items.isEmpty else { return }
+        let current = tableView.selectedRow < 0 ? (delta > 0 ? -1 : items.count) : tableView.selectedRow
+        selectRow(current + delta)
+    }
+
+    private func selectRow(_ row: Int) {
+        guard !items.isEmpty else { return }
+        let clamped = min(max(row, 0), items.count - 1)
+        tableView.selectRowIndexes(IndexSet(integer: clamped), byExtendingSelection: false)
+        tableView.scrollRowToVisible(clamped)
+    }
+
+    /// 搜索词变化后选中第一条并滚动到顶部。
     func controlTextDidChange(_ obj: Notification) {
         reload()
+        scrollToTop()
+    }
+
+    private func scrollToTop() {
+        guard !items.isEmpty else { return }
+        tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        tableView.scrollRowToVisible(0)
     }
 
     private func installKeyEventMonitor() {
@@ -360,13 +460,17 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             },
             onCopyLink: { [weak self] in
                 self?.copyLinks(in: item)
+            },
+            onTranslate: { [weak self] in
+                self?.translate(item)
             }
         )
         return historyCell
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-        guard canReorderFavorites, items.indices.contains(row) else { return nil }
+        // 收藏模式下都可以拖：拖到分组栏移入分组，拖到列表内调整顺序。
+        guard filterMode == .favorites, items.indices.contains(row) else { return nil }
         let pasteboardItem = NSPasteboardItem()
         pasteboardItem.setString(items[row].id, forType: Self.favoriteDragType)
         return pasteboardItem
@@ -430,6 +534,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             let queriedItems = try store.query(
                 searchText: searchField.stringValue,
                 favoritesOnly: filterMode == .favorites,
+                favoriteGroup: favoriteGroupFilter,
                 limit: filterMode == .favorites ? 5_000 : settings.maxHistoryItems
             )
             items = queriedItems.filter(itemMatchesContentFilter)
@@ -438,7 +543,7 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
                 tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             }
             let pauseText = settings.isRecordingPaused ? "，记录已暂停" : ""
-            let filterText = filterMode == .favorites ? "收藏" : "全部"
+            let filterText = filterMode == .favorites ? "收藏\(currentGroupSuffix)" : "全部"
             statusLabel.stringValue = "\(filterText) · \(contentFilterName)：\(items.count) 条记录\(pauseText)"
         } catch {
             statusLabel.stringValue = "读取历史失败"
@@ -447,12 +552,145 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
 
     @objc private func filterChanged() {
         filterMode = FilterMode(rawValue: filterControl.selectedSegment) ?? .all
+        refreshGroupBar()
         reload()
+        scrollToTop()
     }
+
+
+    /// Tab / Shift+Tab：在“全部”和“收藏”之间切换。
+    private func toggleFilterMode() {
+        guard !groupBar.isEditingName else { return }
+        filterControl.selectedSegment = filterMode == .all ? FilterMode.favorites.rawValue : FilterMode.all.rawValue
+        filterChanged()
+    }
+
+    // MARK: - Favorite groups
+
+    private func configureGroupBar() {
+        groupBar.onSelect = { [weak self] filter in
+            self?.favoriteGroupFilter = filter
+            self?.refreshGroupBar()
+            self?.reload()
+            self?.scrollToTop()
+        }
+        groupBar.onCreate = { [weak self] name in self?.createGroup(named: name) }
+        groupBar.onRename = { [weak self] id, name in
+            do {
+                try self?.store.renameFavoriteGroup(id: id, name: name)
+            } catch {
+                self?.statusLabel.stringValue = error.localizedDescription
+            }
+            self?.refreshGroupBar()
+            self?.reload()
+        }
+        groupBar.onDelete = { [weak self] group in self?.deleteGroup(group) }
+        groupBar.onDropItem = { [weak self] itemID, groupID in self?.move(itemID: itemID, toGroup: groupID) }
+        refreshGroupBar()
+    }
+
+    private func refreshGroupBar() {
+        favoriteGroups = (try? store.favoriteGroups()) ?? []
+        if case .group(let id) = favoriteGroupFilter, !favoriteGroups.contains(where: { $0.id == id }) {
+            favoriteGroupFilter = .all
+        }
+        groupBar.isHidden = filterMode != .favorites
+        groupBar.update(groups: favoriteGroups, selection: favoriteGroupFilter)
+    }
+
+    private var currentGroupSuffix: String {
+        switch favoriteGroupFilter {
+        case .all: return ""
+        case .ungrouped: return " · 未分组"
+        case .group(let id): return favoriteGroups.first { $0.id == id }.map { " · \($0.name)" } ?? ""
+        }
+    }
+
+    private func createGroup(named name: String, moving itemID: String? = nil) {
+        do {
+            let group = try store.createFavoriteGroup(name: name)
+            if let itemID {
+                try store.moveToFavoriteGroup(id: itemID, groupID: group.id)
+            }
+            favoriteGroupFilter = .group(group.id)
+            refreshGroupBar()
+            reload()
+            statusLabel.stringValue = "已新建分组“\(group.name)”"
+        } catch {
+            statusLabel.stringValue = error.localizedDescription
+        }
+    }
+
+    private func deleteGroup(_ group: FavoriteGroup) {
+        do {
+            try store.deleteFavoriteGroup(id: group.id)
+            refreshGroupBar()
+            reload()
+            statusLabel.stringValue = "已删除分组“\(group.name)”，其中的收藏移到了未分组"
+        } catch {
+            statusLabel.stringValue = error.localizedDescription
+        }
+    }
+
+    private func move(itemID: String, toGroup groupID: String?) {
+        do {
+            try store.moveToFavoriteGroup(id: itemID, groupID: groupID)
+            let name = groupID.flatMap { id in favoriteGroups.first { $0.id == id }?.name } ?? "未分组"
+            reload()
+            statusLabel.stringValue = "已移到“\(name)”"
+        } catch {
+            statusLabel.stringValue = error.localizedDescription
+        }
+    }
+
+    /// 右键菜单：移到分组（未收藏的条目会同时被收藏）。
+    private func moveToGroupMenuItem() -> NSMenuItem? {
+        guard let item = selectedItem else { return nil }
+        let submenu = NSMenu()
+        let ungrouped = NSMenuItem(title: "未分组", action: #selector(moveSelectedFromMenu(_:)), keyEquivalent: "")
+        ungrouped.target = self
+        ungrouped.state = item.isFavorite && item.favoriteGroupID == nil ? .on : .off
+        submenu.addItem(ungrouped)
+        for group in favoriteGroups {
+            let entry = NSMenuItem(title: group.name, action: #selector(moveSelectedFromMenu(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = group.id
+            entry.state = item.favoriteGroupID == group.id ? .on : .off
+            submenu.addItem(entry)
+        }
+        submenu.addItem(.separator())
+        let create = NSMenuItem(title: "新建分组并移入…", action: #selector(createGroupForSelectedItem), keyEquivalent: "")
+        create.target = self
+        submenu.addItem(create)
+
+        let menuItem = NSMenuItem(title: item.isFavorite ? "移到分组" : "收藏到分组", action: nil, keyEquivalent: "")
+        menuItem.submenu = submenu
+        return menuItem
+    }
+
+    @objc private func moveSelectedFromMenu(_ sender: NSMenuItem) {
+        guard let item = selectedItem else { return }
+        move(itemID: item.id, toGroup: sender.representedObject as? String)
+    }
+
+    /// 切到收藏模式，在分组栏里输入名称；按 Return 后新建分组并把条目移进去。
+    @objc private func createGroupForSelectedItem() {
+        guard let item = selectedItem else { return }
+        let itemID = item.id
+        if filterMode != .favorites {
+            filterControl.selectedSegment = FilterMode.favorites.rawValue
+            filterChanged()
+        }
+        groupBar.beginCreating { [weak self] name in
+            self?.createGroup(named: name, moving: itemID)
+        }
+    }
+
 
     @objc private func contentFilterChanged() {
         contentFilterMode = ContentFilterMode(rawValue: contentFilterPopup.selectedItem?.tag ?? ContentFilterMode.all.rawValue) ?? .all
         reload()
+        scrollToTop()
     }
 
     @objc private func openSettings() {
@@ -463,6 +701,11 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
     /// 未授予辅助功能权限时回退为仅复制，并保留面板显示提示。
     @objc private func pasteClickedItemAction() {
         guard tableView.clickedRow >= 0, tableView.clickedRow == tableView.selectedRow else { return }
+        pasteSelectedItem()
+    }
+
+    /// 双击或按 Return：写入剪贴板后隐藏窗口，粘贴到唤起前的输入位置。
+    private func pasteSelectedItem() {
         guard copySelectedItem(shouldClose: false) else { return }
 
         guard PasteSimulator.isTrusted(prompt: true) else {
@@ -518,6 +761,12 @@ final class HistoryWindowController: NSWindowController, NSTableViewDataSource, 
             }
             return wrotePNG
         }
+    }
+
+    private func translate(_ item: ClipboardItem) {
+        guard item.contentType == .plainText else { return }
+        window?.orderOut(nil)
+        onTranslate?(item.fullText)
     }
 
     private var selectedItemLinks: [URL] {
@@ -684,6 +933,7 @@ private final class HistoryCellView: NSTableCellView {
     private let openLinkButton = NSButton()
     private let pinButton = NSButton()
     private let favoriteButton = NSButton()
+    private let translateButton = NSButton()
     private let visualContainer = NSView()
     private let thumbnailImageView = NSImageView()
     private let textStack = NSStackView()
@@ -697,7 +947,9 @@ private final class HistoryCellView: NSTableCellView {
     private var onPin: (() -> Void)?
     private var onOpenLink: (() -> Void)?
     private var onCopyLink: (() -> Void)?
+    private var onTranslate: (() -> Void)?
     private var hasLinks = false
+    private var isText = false
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -751,6 +1003,7 @@ private final class HistoryCellView: NSTableCellView {
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        configureActionButton(translateButton, symbolName: "character.bubble", accessibilityDescription: "翻译", tooltip: "翻译", action: #selector(translateClicked))
         configureActionButton(copyLinkButton, symbolName: "link", accessibilityDescription: "提取 URL", tooltip: "提取 URL", action: #selector(copyLinkClicked))
         configureActionButton(openLinkButton, symbolName: "arrow.up.right.square", accessibilityDescription: "打开 URL", tooltip: "打开 URL", action: #selector(openLinkClicked))
         configureActionButton(pinButton, symbolName: "pin", accessibilityDescription: "置顶", tooltip: "置顶", action: #selector(pinClicked))
@@ -771,6 +1024,7 @@ private final class HistoryCellView: NSTableCellView {
         actionButtonRow.spacing = 3
         actionButtonRow.alignment = .centerY
         actionButtonRow.translatesAutoresizingMaskIntoConstraints = false
+        actionButtonRow.addArrangedSubview(translateButton)
         actionButtonRow.addArrangedSubview(copyLinkButton)
         actionButtonRow.addArrangedSubview(openLinkButton)
         actionButtonRow.addArrangedSubview(pinButton)
@@ -801,12 +1055,14 @@ private final class HistoryCellView: NSTableCellView {
             titleLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 46),
             rightContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             rightContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-            rightContainer.widthAnchor.constraint(equalToConstant: 94),
+            rightContainer.widthAnchor.constraint(equalToConstant: 112),
             rightContainer.heightAnchor.constraint(equalToConstant: 42),
             actionStack.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
             actionStack.topAnchor.constraint(equalTo: rightContainer.topAnchor),
             actionStack.bottomAnchor.constraint(lessThanOrEqualTo: rightContainer.bottomAnchor),
             timeLabel.widthAnchor.constraint(equalTo: rightContainer.widthAnchor),
+            translateButton.widthAnchor.constraint(equalToConstant: 18),
+            translateButton.heightAnchor.constraint(equalToConstant: 18),
             copyLinkButton.widthAnchor.constraint(equalToConstant: 18),
             copyLinkButton.heightAnchor.constraint(equalToConstant: 18),
             openLinkButton.widthAnchor.constraint(equalToConstant: 18),
@@ -866,18 +1122,21 @@ private final class HistoryCellView: NSTableCellView {
         onFavorite: @escaping () -> Void,
         onPin: @escaping () -> Void,
         onOpenLink: @escaping () -> Void,
-        onCopyLink: @escaping () -> Void
+        onCopyLink: @escaping () -> Void,
+        onTranslate: @escaping () -> Void
     ) {
         self.onFavorite = onFavorite
         self.onPin = onPin
         self.onOpenLink = onOpenLink
         self.onCopyLink = onCopyLink
+        self.onTranslate = onTranslate
         hasLinks = Self.hasLinks(in: item)
+        isText = item.contentType == .plainText
         configureVisual(for: item)
 
         let typeText = Self.typeText(for: item.contentType)
         titleLabel.stringValue = Self.titleText(for: item)
-        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 154)
+        titleLabel.preferredMaxLayoutWidth = max(120, bounds.width - 172)
         let source = item.sourceAppName ?? "未知来源"
         let favorite = item.isPinned ? " · 已置顶" : (item.isFavorite ? " · 已收藏" : "")
         metaLabel.stringValue = Self.metaText(for: item, source: source, favorite: favorite)
@@ -949,9 +1208,15 @@ private final class HistoryCellView: NSTableCellView {
         onCopyLink?()
     }
 
+    @objc private func translateClicked() {
+        onTranslate?()
+    }
+
     private func showActionButtons(_ show: Bool) {
         actionButtonRow.isHidden = !show
         let showLinkButtons = show && hasLinks
+        translateButton.isHidden = !(show && isText)
+        translateButton.alphaValue = show && isText ? 1 : 0
         copyLinkButton.isHidden = !showLinkButtons
         openLinkButton.isHidden = !showLinkButtons
         pinButton.isHidden = !show
@@ -1080,6 +1345,11 @@ private final class KeyHandlingTableView: NSTableView {
     var onOpenLink: (() -> Void)?
     var onCopyLink: (() -> Void)?
     var hasLinkActions: (() -> Bool)?
+    var canTranslate: (() -> Bool)?
+    var onTranslate: (() -> Void)?
+    var onTab: (() -> Void)?
+    /// 右键菜单中的“移到分组”子菜单。
+    var groupMenuItems: (() -> NSMenuItem?)?
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -1100,6 +1370,8 @@ private final class KeyHandlingTableView: NSTableView {
         }
 
         switch event.keyCode {
+        case 48:
+            onTab?()
         case 36:
             onReturn?()
         case 51, 117:
@@ -1120,6 +1392,12 @@ private final class KeyHandlingTableView: NSTableView {
 
         selectRowIndexes(IndexSet(integer: clickedRow), byExtendingSelection: false)
         let menu = NSMenu()
+        if canTranslate?() == true {
+            let translateItem = NSMenuItem(title: "翻译", action: #selector(translateFromContextMenu), keyEquivalent: "")
+            translateItem.target = self
+            menu.addItem(translateItem)
+            menu.addItem(.separator())
+        }
         if hasLinkActions?() == true {
             let openLinkItem = NSMenuItem(title: "打开链接", action: #selector(openLinkFromContextMenu), keyEquivalent: "")
             openLinkItem.target = self
@@ -1130,10 +1408,18 @@ private final class KeyHandlingTableView: NSTableView {
             menu.addItem(copyLinkItem)
             menu.addItem(.separator())
         }
+        if let groupItem = groupMenuItems?() {
+            menu.addItem(groupItem)
+            menu.addItem(.separator())
+        }
         let deleteItem = NSMenuItem(title: "删除", action: #selector(deleteFromContextMenu), keyEquivalent: "")
         deleteItem.target = self
         menu.addItem(deleteItem)
         return menu
+    }
+
+    @objc private func translateFromContextMenu() {
+        onTranslate?()
     }
 
     @objc private func deleteFromContextMenu() {
